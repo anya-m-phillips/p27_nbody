@@ -646,15 +646,15 @@ def size_from_rvir(r):
 files = [
     'desi_noise_binaries.fits',
     'desi_noise_CoM.fits',
-    'via_noise_binaries.fits',
-    'via_noise_CoM.fits'
+    # 'via_noise_binaries.fits',
+    # 'via_noise_CoM.fits'
 ]
 markers = ['o', 'o', 'v', 'v']
 labels=[
     'DESI/binaries',
     'DESI/CM',
-    'Via/binaries',
-    'Via/CM'
+    # 'Via/binaries',
+    # 'Via/CM'
 ]
 
 # (table column, panel title, jarvis published (x, xerr, y, yerr))
@@ -1430,8 +1430,7 @@ ax.set_ylabel(r'$\sigma_v~[\rm km~s^{-1}]$')
 #       for individuaal simulations (success and fails)  #
 #    uncomment below when i want to redo these ltr
 #--------------------------------------------------------#
-# %%
-cm.get_bibtex()
+
 # %%
 c_labels = ["#FBBA72","#F5AE66","#EFA15A","#E9944E","#E38741","#DD7A35","#D76D29","#D1601D","#CA5310"]
 noise = None #<-- None, 'via', 'via10hr', 'desi'

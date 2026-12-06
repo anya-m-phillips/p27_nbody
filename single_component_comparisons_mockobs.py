@@ -77,7 +77,7 @@ f_repeats = np.round(np.arange(f_repeat_nominal, 1.0 + 1e-9, 0.1), 2) # 0.2, 0.3
 n_draws = 10        # random choices of the repeat stars, to see how much the choice matters
 
 ### which survey: RV errors + RV selection, exactly as gmm.py's noise case of the same name (load_mock_sample)
-survey = 'via'         #<-- 'desi':    rverr_desi (Jarvis+26 V_ERRs by rank); the N_jarvis = 679 brightest in catalog G, rverr < 10.
+survey = 'desi'         #<-- 'desi':    rverr_desi (Jarvis+26 V_ERRs by rank); the N_jarvis = 679 brightest in catalog G, rverr < 10.
                         #    'via':     rverr_via (viamock, 1 hr / 1 exposure); rverr < 5 (~1578 GD-1 stars, the whole catalog).
                         #    'via10hr': rverr_via10hr (10 hr / 10 exposures); rverr < 5. same stars as 'via' (see readme).
                         #    both: good Gaia PMs (pm_err < 0.5 mas/yr), catalog-matched, binaries case (primaries trim).
@@ -699,7 +699,7 @@ ax.legend(fontsize=12)
 show_CoM = True #<-- also draw <survey>_noise_CoM's S_1comp (same selection idea, CoM RVs, i.e. no binary motion)
 add_errbars = False
 show_noiseless_thin = True #<-- also draw the THIN component (S_ts) of the noiseless two-component fit, for comparison
-noiseless_thin_case = "via_noise_CoM" #<-- or "noiseless_binaries" (thin sigma_vgsr ~0.05 km/s higher)
+noiseless_thin_case = "noiseless_CoM" #<-- or "noiseless_binaries" (thin sigma_vgsr ~0.05 km/s higher)
 f_repeat_plot = 1.0#f_repeat_nominal #<-- which f_repeat of the repeat scan to draw as "analogous to Nibauer+26"
 show_nibauer = False #<-- also draw the NUTS sigma_stream with Nibauer+26's Eq. 1 (independent epochs, shared=False),
                     #    pooled over random draws of the repeat stars (the "NUTS over random draws" cell below)
@@ -852,7 +852,7 @@ def annotate_leftmost(xs, ys, text, text_dy=0.0, text_x=0.3, color='k', rank=0, 
                                  lw=1, shrinkA=2, shrinkB=6))
 
 annotate_leftmost(t_1c['S_1comp'][:,0], t_1c['S_1comp'][:,-1],
-                  'including all\nbinary orbits', text_dy=-0.4, text_x=0.3, color='0.5')
+                  'with binary orbits\n+ DESI-like\nobservations', text_dy=-0.4, text_x=0.3, color='0.5')
 
 
 # annotate_leftmost(t_rep['S_phi2'], t_rep[rep_series],
@@ -863,8 +863,8 @@ annotate_leftmost(t_1c['S_1comp'][:,0], t_1c['S_1comp'][:,-1],
 if show_CoM:
     annotate_leftmost(t_1c_com['S_1comp'][:,0],
                       t_1c_com['S_1comp'][:,-1],
-                      'binary CMs',
-                      rank=1, offset_pts=(25, -30)) #<-- second most diffuse point; text below + right of it
+                      'binary CMs\n+ DESI-like\nobservations',
+                      rank=1, offset_pts=(25, -15)) #<-- second most diffuse point; text below + right of it
 if show_noiseless_thin:
     annotate_leftmost(t_ts['S_ts'][:,0], t_ts['S_ts'][:,-1],
                       'thin component only' + (' (binaries)' if ts_is_bin else ''),
@@ -899,7 +899,7 @@ ax.set_ylim(bottom=0)
 # (legend replaced by an annotation on the jarvis box, arrow to its bottom right corner)
 ax.annotate('GD-1 thin stream\nfrom Jarvis+26',
             xy=(jarvis_sphi2_ts+jarvis_sphi2_ts_err, jarvis_svgsr_ts), xycoords='data',
-            xytext=(30, 30), textcoords='offset points', #<-- text position relative to the corner [points]
+            xytext=(30, -30), textcoords='offset points', #<-- text position relative to the corner [points]
             ha='left', va='top', fontsize=13, zorder=7,
             arrowprops=dict(arrowstyle='->', color='0.7', lw=1, shrinkA=2, shrinkB=0))
 

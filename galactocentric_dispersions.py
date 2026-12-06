@@ -97,7 +97,7 @@ obs_coords_dict = data_dict['sc_straighter']
 
 
 # %%
-def top(sc, p=[1,99], trim_keys=['phi1','d_phi2','v_phi1','v_phi2','v_gsr','distance']):
+def top(sc, p=[1,99], trim_keys=['phi1','d_phi2','distance', 'v_phi1','v_phi2','v_gsr','distance']):
     criteria = []
     for key in trim_keys:
         key_low, key_high = np.percentile(sc[key], q=p)
@@ -113,31 +113,231 @@ tc = top(straight_coord_dict, p=[1,99])
 obstc = top(obs_coords_dict, p=[1,99])
 
 
-use = unbound & tc
-
-obsuse= unbound & obstc
+use     = unbound & tc
+# obsuse  = unbound & obstc #<-- gives a few more tails because it's using angular velocities/distances instead of physical ones...
+obsuse  = unbound & data_dict['trim_new']
 # %%
 def dispersion_5_95(data):
 
     return np.quantile(data, 0.95) - np.quantile(data, 0.05)
 # %%
-bins = np.arange(-25,30, 5)
-bcs  = (bins[1:]+bins[:-1])/2
-dispersions, _, _ = binned_statistic(straight_coord_dict['phi1'][use], 
-                                     straight_coord_dict['d_phi2'][use],
-                                     bins=bins, statistic='std')
+# bins = np.arange(-25,30, 5)
+# bcs  = (bins[1:]+bins[:-1])/2
+# dispersions, _, _ = binned_statistic(straight_coord_dict['phi1'][use], 
+#                                      straight_coord_dict['v_gsr'][use],
+#                                      bins=bins, statistic='std')
 
-obsdispersions, _, _ = binned_statistic(obs_coords_dict['phi1'][obsuse], 
-                                     obs_coords_dict['d_phi2'][obsuse],
-                                     bins=bins, statistic='std')
+# obsdispersions, _, _ = binned_statistic(obs_coords_dict['phi1'][obsuse], 
+#                                      obs_coords_dict['v_gsr'][obsuse],
+#                                      bins=bins, statistic='std')
 
-fig, ax = plt.subplots()
-ax.plot(bcs, dispersions)
-ax.plot(bcs, obsdispersions)
+# fig, ax = plt.subplots()
+# ax.plot(bcs, dispersions)
+# ax.plot(bcs, obsdispersions)
+# fig, axs = plt.subplots(2,1,figsize=[8,6], sharex=True)
+# plt.subplots_adjust(wspace=0, hspace=0)
+# axs[0].scatter(obs_coords_dict['phi1'][use], obs_coords_dict['phi2'][use], s=.1, c='k', rasterized=True)
+# axs[1].scatter(obs_coords_dict['phi1'][use], obs_coords_dict['v_gsr'][use], s=.1, c='k', rasterized=True)
+
+# axs[1].set_ylim(-10,10)
+# axs[0].set_ylim(-4,4)
+# for ax in axs:
+#     ax.set_xlim(-90, 10)
 # %%
-# TODO ! load old simulations (decompressed) and check their dispersions as measured with these cuts and the standard deviations
-# rather than quantile ranges. 
+fig, ax = plt.subplots()
+ax.hist(obs_coords_dict['v_gsr'][obsuse], bins=100, density=True);
+std = np.std(obs_coords_dict['v_gsr'][obsuse])
+loc=0
+x = np.linspace(loc - 4 * std, loc + 4 * std, 500)
+y = norm.pdf(x, loc=loc, scale=std)
+ax.plot(x, y, c='k')
+ax.set_xlim(-5,5)
+# %%
+#---------------------------------------------------------------------#
+#   thin / wide component membership, from the saved gmm.py fit        #
+#---------------------------------------------------------------------#
+# helpers copied from results.py (importing results runs the whole notebook).
+# they rebuild exactly the sample gmm.py fit for a case and evaluate the
+# mixture saved in that case's table on it -- no refit.
+fit_keys = ['phi2','v_phi1','v_phi2','v_gsr'] #<-- gmm.py's keys; also the order of the M_*/S_* columns
+table_path = repo_path+"/data/gmm_tables/"
 
+def case_label(noise=None, include_binaries=False, constrain_widths=False):
+    '''the gmm.py case_name for a set of flags, e.g. desi_noise_CoM'''
+    cd0 = 'noiseless' if noise is None else noise+"_noise"
+    cd1 = 'binaries' if include_binaries else 'CoM'
+    cd2 = '_constrained' if constrain_widths else ''
+    return cd0+"_"+cd1+cd2
+
+
+def gmm_selection(data_dict, noise=None, include_binaries=False):
+    '''
+    the stars that went into the gmm.py fit for one case.
+
+    returns use, sc_straighter, noise_dict:
+      use           -- full-length bool mask (CoM/luminous ordering)
+      sc_straighter -- the straightened coord dict that case fits
+      noise_dict    -- the saved catalog-photometry noise draw, with v_gsr,
+                       v_phi1, v_phi2 filled in for this survey (None if noiseless)
+    '''
+    sfx = '_primaries' if include_binaries else '' #<-- coords, trim, and catalog products all follow it
+    sc_straighter = data_dict['sc_straighter'+sfx]
+    unbound, nonrem = data_dict['unbound'], data_dict['nonrem']
+
+    if noise is None:
+        use = unbound & data_dict['trim_new'+sfx]
+        return use, sc_straighter, None
+
+    #### catalog-based photometry + noise, same selection as gmm.py
+    phot = data_dict['catalog_photometry'+sfx]
+    cut = data_dict['cut_for_catalog_photometry'+sfx]
+    matched_full = np.full(len(cut), fill_value=False)
+    matched_full[cut] = data_dict['matched_to_catalog_photometry'+sfx]
+
+    noise_dict = dict(data_dict['noise_catalog_photometry'+sfx]) #<-- copy, so the survey keys don't leak back into data_dict
+    noise_dict['v_gsr'] = noise_dict['v_gsr_'+noise]
+    rverr = noise_dict['rverr_'+noise]
+
+    distances = data_dict['coords_obs'].distance
+    noise_dict['v_phi1'] = distances.to(u.km).value * (noise_dict['pm_phi1']*u.mas/u.yr).to(u.radian/u.s).value # km/s
+    noise_dict['v_phi2'] = distances.to(u.km).value * (noise_dict['pm_phi2']*u.mas/u.yr).to(u.radian/u.s).value # km/s
+
+    cf = (u.microarcsecond/u.yr).to(u.mas/u.yr)
+    good_pm = noise_dict['pm_err_gaia']*cf < 0.5 #<-- mas/yr
+
+    if noise in ['via', 'via10hr']:
+        good_RV = rverr<5.0 #km/s
+    if noise=='desi':
+        N_jarvis = 679 #<-- length of jarvis catalog.
+        top_N_jarvis = np.zeros(len(phot['mG']), dtype=bool)
+        top_N_jarvis[np.argsort(phot['mG'])[:N_jarvis]] = True #<-- nans sort to the end
+        good_RV = top_N_jarvis & (rverr<10.) #km/s
+
+    use = cut & matched_full & good_pm & good_RV & nonrem
+    return use, sc_straighter, noise_dict
+
+
+def observed(key, sc_straighter, noise_dict, use):
+    '''one coordinate for the `use` stars, with the saved noise draw added if there is one'''
+    y = sc_straighter[key][use]
+    if noise_dict is not None:
+        y = y + noise_dict[key][use]
+    return y
+
+
+def observed_errors(data_dict, noise_dict, noise, use):
+    '''(N, K) per-star errors for the `use` stars, exactly as gmm.py passes them to the fit (None if noiseless)'''
+    if noise_dict is None:
+        return None
+    return gmm.measurement_errors(noise_dict, noise, data_dict['coords_obs'].distance, fit_keys)[use]
+
+
+def p_cocoon_from_table(x_data, row, x_err=None):
+    '''
+    p_cocoon per star under the mixture model saved in one row of a gmm table.
+    the table's sigmas are INTRINSIC widths for noisy cases, so pass the same
+    x_err the fit used (observed_errors) or the memberships come out wrong.
+    '''
+    means_fit = np.array([row['M_ts'][0], row['M_c'][0]])
+    sigmas_fit = np.array([row['S_ts'][0], row['S_c'][0]])
+    fracs_fit = np.array([1-row['f_cocoon'][0], row['f_cocoon'][0]])
+    p_thin = gmm.component_membership_probability(x_data, fracs_fit[:-1], means_fit, sigmas_fit, component=0, x_err=x_err)
+    return 1-p_thin
+
+# %%
+### p_wide for the stars of one case's fit, for the sim loaded at the top (orbit, rvir0).
+# NB this plots gmm.py's sample (trim_new & unbound for noiseless), not `use` from above.
+# done for both binary treatments (CoM, and with the undetected binaries' orbital motion),
+# one panel each in the plot below.
+memb_noise = None            #<-- None, 'via', 'via10hr', 'desi' (desi: gd1 only)
+
+def case_membership(memb_noise, memb_include_binaries):
+    '''the table row, p_wide and the plotted |phi2|, |v_gsr| for one gmm.py case'''
+    memb_case = case_label(memb_noise, memb_include_binaries)
+    tt_memb = Table.read(table_path+memb_case+".fits")
+    memb_row = tt_memb[(tt_memb['orbit'] == orbit) & np.isclose(tt_memb['Rvir0'], rvir0)]
+    if 'sim' in tt_memb.colnames: #<-- grid tables: sim == orbit
+        memb_row = memb_row[memb_row['sim'] == orbit]
+    assert len(memb_row) == 1, "expected one %s row for %s %.2f, got %i" % (memb_case, orbit, rvir0, len(memb_row))
+
+    memb_use, memb_sc, memb_nd = gmm_selection(data_dict, noise=memb_noise, include_binaries=memb_include_binaries)
+    x_memb = np.column_stack([observed(k, memb_sc, memb_nd, memb_use) for k in fit_keys])
+    xe_memb = observed_errors(data_dict, memb_nd, memb_noise, memb_use)
+    p_wide = p_cocoon_from_table(x_memb, memb_row, xe_memb)
+    print("%s, %s %.2f pc: N = %i, f_wide (table) = %.3f, mean p_wide = %.3f, N(p_wide > 0.5) = %i"
+          % (memb_case, orbit, rvir0, len(p_wide), memb_row['f_cocoon'][0], p_wide.mean(), (p_wide > 0.5).sum()))
+    is_binary = (np.arange(len(memb_use)) >= data_dict['nsingles'])[memb_use] #<-- rows [nsingles:] are binaries
+    return dict(case=memb_case, row=memb_row, p_wide=p_wide, is_binary=is_binary,
+                phi2=observed('phi2', memb_sc, memb_nd, memb_use),
+                vgsr=observed('v_gsr', memb_sc, memb_nd, memb_use))
+
+memb = {ib: case_membership(memb_noise, ib) for ib in [False, True]} #<-- key = include_binaries
+
+# %%
+### |phi2| vs |v_gsr|, coloured by p_wide. left: binaries as their CoM; right: with the
+# undetected binaries' orbital motion in the RVs. dashed lines = each component's 1 sigma
+# (intrinsic widths from the table) in phi2 (vertical) and v_gsr (horizontal).
+show_widths = False    #<-- the component-width crosshairs (two-component + single-component fits)
+mark_binaries = False  #<-- small black x over the binaries, right (with binaries) panel only
+
+c_labels = ["#E84856", "#F6D4BA"] #<-- results.py's demo-panel colormap: thin = red, wide = peach
+cocoon_cmap = LinearSegmentedColormap.from_list('cocoon_cmap', c_labels)
+norm_pc = Normalize(vmin=0, vmax=1)
+
+### layout: both panels square (set_box_aspect) and the same size; the one colorbar is an inset
+# hung off the right edge of the right panel, so it doesn't take any width away from that panel.
+cbar_pad = 0.03  #<-- gap between the right panel and the colorbar [fraction of the panel width]
+cbar_w   = 0.05  #<-- colorbar width [fraction of the panel width]
+
+fig, axes = plt.subplots(1, 2, figsize=[16,8], sharex=True, sharey=True)
+fig.subplots_adjust(wspace=0.08)
+
+axes[0].text(0.05, 0.9, "Center of mass data", transform=axes[0].transAxes)
+axes[1].text(0.05, 0.9, "With binaries", transform=axes[1].transAxes)
+
+for ax, ib in zip(axes, [False, True]):
+    m = memb[ib]
+    order = np.argsort(m['p_wide']) #<-- wide component on top
+    ax.scatter(np.abs(m['phi2'])[order], np.abs(m['vgsr'])[order], c=m['p_wide'][order],
+               cmap=cocoon_cmap, norm=norm_pc,
+               s=10, edgecolor='k', lw=0.1, rasterized=True)
+    if mark_binaries and ib:
+        b = m['is_binary']
+        ax.scatter(np.abs(m['phi2'])[b], np.abs(m['vgsr'])[b], marker='x', c='k',
+                   s=20, lw=0.5, rasterized=True)
+
+    if show_widths:
+        f_w = m['row']['f_cocoon'][0]
+        for comp, col, lab, frac in [('S_ts', c_labels[0], 'thin', 1-f_w), ('S_c', c_labels[1], 'wide', f_w)]:
+            s = np.array(m['row'][comp][0])
+            ax.axvline(s[0], c='k', ls='-', lw=4)
+            ax.axhline(s[-1], c='k', ls='-', lw=4)
+            ax.axvline(s[0], c=col, ls='--', lw=1.5, label=r'%s ($f=%.2f$): $\sigma_{\phi_2}=%.2f^\circ$, $\sigma_{v}=%.2f$ km/s' % (lab, frac, s[0], s[-1]))
+            ax.axhline(s[-1], c=col, ls='--', lw=1.5)
+
+        ### the single-component fit to the same sample (gmm.py's BIC_one fit, S_1comp in the same table row)
+        s1 = np.array(m['row']['S_1comp'][0])
+        ax.axvline(s1[0], c='k', ls='--', lw=1, label=r'1 comp. ($f=1$): $\sigma_{\phi_2}=%.2f^\circ$, $\sigma_{v}=%.2f$ km/s' % (s1[0], s1[-1]))
+        ax.axhline(s1[-1], c='k', ls='--', lw=1)
+        ax.legend(loc='upper left', bbox_to_anchor=[-0.0,1.25],
+                  fontsize=15, framealpha=0.5)
+
+    ax.set_box_aspect(1)
+    ax.set_xlim(1e-3, 10)
+    ax.set_ylim(1e-3, 50)
+    ax.set_xscale('log')
+    ax.set_yscale('log')
+    ax.set_xlabel(r'$|\Delta \phi_2|~[\degree]$')
+    # ax.set_title(r'%s, $R_{\rm vir,0}=%g$ pc, %s' % (orbit, rvir0, m['case'].replace('_', ' ')), fontsize=13)
+axes[0].set_ylabel(r'$|\Delta v_{\rm GSR}|~[\rm km~s^{-1}]$')
+
+cax = axes[1].inset_axes([1+cbar_pad, 0, cbar_w, 1])
+cb = fig.colorbar(ScalarMappable(norm=norm_pc, cmap=cocoon_cmap), cax=cax)
+cb.set_label(r'$p_{\rm wide}$')
+
+plt.savefig(repo_path+'/plots/vr_phi2_correlation.pdf')
+#
+#
 # %%
 #---------------------------------------------------------------------#
 #   single-component fits, noiseless: galactocentric vs observed frame #
@@ -243,3 +443,4 @@ axs[0].set_ylabel('width [km/s]')
 axs[0].legend(fontsize=12)
 
 # %%
+ 
