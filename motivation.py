@@ -197,16 +197,84 @@ pericenters_kpc = np.array(pericenters_kpc)
 apocenters_kpc = np.array(apocenters_kpc)
 orbital_phases = (present_rs - pericenters_kpc) / (apocenters_kpc - pericenters_kpc)
 
+# %%
+fig1_rvir = 0.75
+fig1_noise, fig1_include_binaries = None, False #<-- the gmm.py fit that decides who's in the cocoon
+# %%
 
+p = "/n/netscratch/conroy_lab/Lab/amphillips/p27_data_dicts/"
+# load some GD-1 streams.
+orbit = 'gd1'
+
+filename = p+"%s_%.2f.pickle" % (orbit, fig1_rvir)
+# filename = p+'gd1_2xN_copy1_6.00.pickle'
+with open(filename, 'rb') as handle:
+    data_dict = pickle.load(handle)
+cmdict = data_dict['CoM']
+cmcoords = data_dict['CoM']['coords']
+straight_coord_dict = { ### these are straightened with orbit interp. great. 
+    "phi1":cmcoords['phi1'],
+    'd_phi2':cmdict['phi2_straight'],
+    'v_phi1':cmdict['pm_phi1_straight'],
+    'v_phi2':cmdict['pm_phi2_straight'],
+    'v_gsr':cmdict['vr_straight'],
+    'distance':cmdict['r_straight']
+}
+obs_coords_dict = data_dict['sc_straighter']
+obsuse  = data_dict['unbound'] & data_dict['trim_new']
+
+tt_fig1 = Table.read(table_path+case_label(fig1_noise, fig1_include_binaries)+".fits", format="fits")
+
+#### kept under their own names: the figure 1 cell below reuses `row`, `orbit`, `data_dict` in its loop
+vgsr_row = tt_fig1[(tt_fig1['sim']==orbit) & (tt_fig1['Rvir0']==fig1_rvir)]
+vgsr_sample = obs_coords_dict['v_gsr'][obsuse]
+
+def plot_vgsr_models(ax, v, row, xlim=(-5, 5), binw=0.25, kk=-1):
+    '''histogram of v (normalized to the whole sample) with the gmm.py table row's
+    thin / wide components (each weighted by its fraction) and the single gaussian.
+    kk = -1: v_gsr is the last of gmm.py's keys (phi2, v_phi1, v_phi2, v_gsr)'''
+    m_t, s_t = row['M_ts'][0][kk], row['S_ts'][0][kk] # thin stream
+    m_c, s_c = row['M_c'][0][kk], row['S_c'][0][kk] # cocoon
+    m_1, s_1 = row['M_1comp'][0][kk], row['S_1comp'][0][kk] # single gaussian
+    f_c = row['f_cocoon'][0]
+    f_t = 1 - f_c
+
+    bins = np.arange(xlim[0], xlim[1]+binw, binw)
+    # normalize to the WHOLE sample (not just the stars inside xlim), so it's comparable to the pdfs
+    weights = np.full(len(v), 1/(len(v)*binw))
+
+    ax.hist(v, bins=bins, weights=weights, 
+            histtype='stepfilled', color='k', alpha=0.2,
+            label=r'$N$-body data')
+    ax.set_xlim(*xlim)
+
+    x = np.linspace(*xlim, 1000)
+    p_t = f_t*norm.pdf(x, loc=m_t, scale=s_t)
+    p_c = f_c*norm.pdf(x, loc=m_c, scale=s_c)
+
+    cs = ["#E84856", "#F6D4BA"]
+
+    ax.plot(x, p_t, c=cs[0], ls='-', label=r'thin component', lw=3)#%(f_t, s_t))
+    ax.plot(x, p_c, c=cs[1], ls='-', label=r'wide component', lw=3)#%(f_c, s_c))
+    # ax.plot(x, p_t+p_c, c='k', label='mixture')
+    ax.plot(x, norm.pdf(x, loc=m_1, scale=s_1), c='k', ls=':', lw=3, label=r'single component')
+    ax.set_xlabel(r'$\Delta v_{\rm gsr}$ [km/s]')
+    ax.legend(fontsize='15', loc='upper left')
+    ax.set_ylabel(r'$p(\Delta v_{\rm GSR})$')
+    ax.set_yscale('log')
+    ax.set_ylim(bottom=1e-3, top=5)
+
+fig, ax = plt.subplots()
+plot_vgsr_models(ax, vgsr_sample, vgsr_row)
 # %%
 fit_keys = ['phi2','v_phi1','v_phi2','v_gsr'] #<-- gmm.py's keys; also the order of the M_*/S_* columns
 
-fig1_rvir = 0.75
-fig1_noise, fig1_include_binaries = None, False #<-- the gmm.py fit that decides who's in the cocoon
 # right panel: True = every unbound star, including the ones trim_new dropped before the fit
 #   (phi1 tails, distance outliers, early escapers), so left vs right is cocoon + trim.
 #   False = only the stars the gmm saw, so left vs right is exactly the cocoon.
 fig1_include_trimmed = True
+# True = add the GD-1 v_gsr histogram + thin/wide/single-component panel (the cell above) on the far right
+fig1_include_vgsr_panel = True
 tt_fig1 = Table.read(table_path+case_label(fig1_noise, fig1_include_binaries)+".fits", format="fits")
 
 orbit_title_map = {o:t for o, t in zip(orbits, orbit_titles)}
@@ -285,8 +353,18 @@ cmap_fig1 = mcolors.ListedColormap(ccc[:n_orbits])
 # discrete norm: one color band per orbit, boundaries on the half-integers
 norm_fig1 = mcolors.BoundaryNorm(np.arange(n_orbits+1)-0.5, cmap_fig1.N)
 
-fig, axs = plt.subplots(1, 3, figsize=[24, 8], sharex=True, sharey=True)
-plt.subplots_adjust(wspace=0.05)
+if fig1_include_vgsr_panel:
+    # an empty spacer column before the v_gsr panel, since it has its own y axis labels.
+    #   8 inches per panel keeps all four square.
+    spacer = 0.25
+    fig = plt.figure(figsize=[8*(4+spacer), 8])
+    gs = fig.add_gridspec(1, 5, width_ratios=[1, 1, 1, spacer, 1], wspace=0.05)
+    ax0 = fig.add_subplot(gs[0])
+    axs = [ax0] + [fig.add_subplot(gs[jj], sharex=ax0, sharey=ax0) for jj in [1, 2]]
+    ax_vgsr = fig.add_subplot(gs[4])
+else:
+    fig, axs = plt.subplots(1, 3, figsize=[24, 8], sharex=True, sharey=True)
+    plt.subplots_adjust(wspace=0.05)
 
 
 for ax in axs:
@@ -302,7 +380,7 @@ axs[0].scatter(fig1_spray_y[order], fig1_spray_z[order],
 axs[0].text(0.05, 0.95, 'Particle spray', ha='left', va='top', transform=axs[0].transAxes)
 
 panel_selections = [fig1_thin, np.ones(len(fig1_thin), dtype=bool) if fig1_include_trimmed else fig1_fit]
-panel_titles = ['Thin stream only', 'All stars']
+panel_titles = ['Thin component only', 'All stars']
 for ax, sel, title in zip(axs[1:], panel_selections, panel_titles):
     # order = np.argsort(fig1_y[sel]) #<-- most negative y drawn first (bottom), most positive y last (top)
     order = np.argsort(fig1_x[sel])
@@ -325,4 +403,12 @@ handles = [Line2D([], [], ls='', marker='o', markersize=8, color=ccc[ii], label=
            for ii, orbit in enumerate(orbits[reordered])]
 axs[2].legend(handles=handles, loc='lower right', fontsize=15)
 
-plt.savefig("plots/fig1_motiv_notrim_with_spray.pdf", dpi=300, bbox_inches='tight')
+if fig1_include_vgsr_panel:
+    for ax in axs[1:]:
+        ax.tick_params(labelleft=False) #<-- plt.subplots(sharey=True) does this itself; add_subplot doesn't
+    plot_vgsr_models(ax_vgsr, vgsr_sample, vgsr_row) #<-- GD-1 at fig1_rvir, from the cell above
+    ax_vgsr.set_box_aspect(1)
+
+plt.savefig("plots/fig1_motiv_notrim_with_spray%s.pdf" % ("_vgsr" if fig1_include_vgsr_panel else ""),
+            dpi=300, bbox_inches='tight')
+# %%
