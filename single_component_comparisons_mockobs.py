@@ -906,8 +906,9 @@ ax.annotate('GD-1 thin stream\nfrom Jarvis+26',
 fname = plot_path+"jarvis_comparison_single_component"
 if add_errbars==True:
     fname+="_with_errs"
-plt.savefig(fname+".pdf",
-            dpi=300, bbox_inches='tight')
+
+# plt.savefig(fname+".pdf",
+#             dpi=300, bbox_inches='tight')
 
 # %%
 ### per-draw NUTS medians: sigma_stream vs sigma_binary, one point per draw of the 160 stars + 35 repeats ###
@@ -1062,82 +1063,66 @@ ax_c.legend(handles=[plt.Line2D([], [], color=gd1_color, lw=2.5, label='pooled\n
 #             dpi=300, bbox_inches='tight')
 
 # %%
-### joint and marginal posteriors for ONE draw of 160 stars / 35 repeats ###
-# the same plot as above for a single NUTS fit, i.e. what one Nibauer+26-like measurement gives. no new sampling:
-#   each draw in the .npz above is already its own fit, so this reads draw single_draw from samp (run the cell
-#   above first; it also defines hpd_levels, gaussian_filter, n_bins_joint, contour_smooth).
-# single_draw: an int (0 .. n_draws-1), or 'median' = the draw whose median total width
-#   sqrt(sigma_stream^2 + sigma_binary^2) is the median over draws (a typical draw; the totals range ~1-6 km/s).
-# truth (black dashed): THIS draw's noiseless CoM dispersion of its 160 stars and rms true binary motion; grey
-#   dashed arc: the true total width sqrt(S_true^2 + rms^2). red dash-dot in the top marginal: this draw's sb_cap
-#   (the truncation of sigma_binary's prior).
-single_draw = 16# 'median'
+### joint posterior contours for chosen draws of 160 stars / 35 repeats ###
+# the joint posterior of single NUTS fits, i.e. what one Nibauer+26-like measurement gives, one set of contours
+#   per draw. no new sampling: each draw in the .npz above is already its own fit, so this reads the draws in
+#   plot_draws from samp (run the cell above first; it also defines hpd_levels, gaussian_filter, n_bins_joint,
+#   contour_smooth).
+# plot_draws: a list of draw indices (0 .. n_draws-1); an entry may also be 'median' = the draw whose median total
+#   width sqrt(sigma_stream^2 + sigma_binary^2) is the median over draws (a typical draw; the totals range ~1-6 km/s).
+# only the 68% (thick) and 95% (thin) highest-density contours are drawn, no binned samples and no marginals. one
+#   draw is drawn in gd1_color, several in the tab10 colours, with each draw's medians and 16-84% in the legend.
+# truth (commented out, dashed in the draw's colour): that draw's noiseless CoM dispersion of its 160 stars and
+#   rms true binary motion, and the true total width sqrt(S_true^2 + rms^2) as an arc.
+# plot_draws = [16, 0, 2, 4]
+plot_draws = [0,1,2,3,16]#,5,6,7,8,9]
 
 r_draws = np.median(np.hypot(samp['sigma_stream'], samp['sigma_binary']), axis=1)
-k1 = int(np.argsort(r_draws)[len(r_draws)//2]) if single_draw == 'median' else int(single_draw)
-ss1, sb1 = samp['sigma_stream'][k1], samp['sigma_binary'][k1]
-S_true1, sb_rms1, sb_cap1 = samp['S_true'][k1], samp['sigma_binary_rms'][k1], samp['sb_cap'][k1]
+k_draws = [int(np.argsort(r_draws)[len(r_draws)//2]) if d == 'median' else int(d) for d in plot_draws]
+draw_colors = [gd1_color] if len(k_draws) == 1 else [plt.cm.tab10(i % 10) for i in range(len(k_draws))]
 
-lim_1 = 1.05*max(np.percentile(np.concatenate([ss1, sb1]), 99.5), np.hypot(S_true1, sb_rms1))
+lim_1 = 1.05*max(np.percentile(np.concatenate([samp['sigma_stream'][k], samp['sigma_binary'][k]]), 99.5)
+                 for k in k_draws)
 edges1 = np.linspace(0, lim_1, n_bins_joint + 1)
 centers1 = 0.5*(edges1[1:] + edges1[:-1])
-
-fig = plt.figure(figsize=(9, 9))
-gs = fig.add_gridspec(2, 2, width_ratios=[4, 1], height_ratios=[1, 4], wspace=0.04, hspace=0.04)
-ax_j = fig.add_subplot(gs[1, 0])
-ax_x = fig.add_subplot(gs[0, 0], sharex=ax_j)
-ax_y = fig.add_subplot(gs[1, 1], sharey=ax_j)
-
-H1, _, _ = np.histogram2d(sb1, ss1, bins=[edges1, edges1])
-ax_j.pcolormesh(edges1, edges1, H1.T, cmap='Greys', shading='flat', rasterized=True, zorder=0)
-H1s = gaussian_filter(H1, contour_smooth)
-l95, l68 = hpd_levels(H1s, [0.95, 0.68])
-for lev, a in [(l95, 0.15), (l68, 0.25)]:
-    ax_j.contourf(centers1, centers1, H1s.T, levels=[lev, 1.01*H1s.max()], colors=[gd1_color], alpha=a, zorder=1)
-ax_j.contour(centers1, centers1, H1s.T, levels=[l95, l68], colors=[gd1_color], linewidths=[1.5, 2.5], zorder=3)
-ax_j.plot([0, lim_1], [0, lim_1], color='k', ls=':', lw=1, zorder=1)
 th = np.linspace(0, np.pi/2, 200)
-# ax_j.plot(np.hypot(S_true1, sb_rms1)*np.cos(th), np.hypot(S_true1, sb_rms1)*np.sin(th), color='0.4', ls='--', lw=1,
-#           zorder=4)
-# ax_j.axhline(S_true1, color='k', ls='--', lw=1.2, zorder=4)
-# ax_j.axvline(sb_rms1, color='k', ls='--', lw=1.2, zorder=4)
+
+fig, ax_j = plt.subplots(figsize=(8, 8))
+handles = []
+itr=1
+for k1, col in zip(k_draws, draw_colors):
+    ss1, sb1 = samp['sigma_stream'][k1], samp['sigma_binary'][k1]
+    S_true1, sb_rms1 = samp['S_true'][k1], samp['sigma_binary_rms'][k1]
+    H1, _, _ = np.histogram2d(sb1, ss1, bins=[edges1, edges1])
+    H1s = gaussian_filter(H1, contour_smooth)
+    l95, l68 = hpd_levels(H1s, [0.95, 0.68])
+    for lev in (l95, l68): # each region filled at alpha 0.5, so the 68% one (on top of the 95%) comes out darker
+        ax_j.contourf(centers1, centers1, H1s.T, levels=[lev, 1.01*H1s.max()], colors=[col], alpha=0.5, zorder=2)
+    ax_j.contour(centers1, centers1, H1s.T, levels=[l95, l68], colors=[col], linewidths=[1.5, 2.5], zorder=3)
+    ax_j.plot(np.median(sb1), np.median(ss1), 'x', color=col, ms=12, mew=2.5, zorder=5) # marginal medians
+    # ax_j.plot(np.hypot(S_true1, sb_rms1)*np.cos(th), np.hypot(S_true1, sb_rms1)*np.sin(th), color=col, ls='--',
+    #           lw=1, zorder=4)
+    # ax_j.axhline(S_true1, color=col, ls='--', lw=1.2, zorder=4)
+    # ax_j.axvline(sb_rms1, color=col, ls='--', lw=1.2, zorder=4)
+    ss16, ss50, ss84 = np.percentile(ss1, [16, 50, 84])
+    sb16, sb50, sb84 = np.percentile(sb1, [16, 50, 84])
+    handles.append(plt.Line2D([], [], color=col, lw=2.5, label="draw %i"%(itr)))
+    itr+=1
+    #     'draw %i (%i binaries, %i in repeats)\n' % (k1, samp['n_bin'][k1], samp['n_bin_repeat'][k1])
+    #     + r'$\sigma_{\rm stream} = %.2f^{+%.2f}_{-%.2f}$, $\sigma_{\rm binary} = %.2f^{+%.2f}_{-%.2f}$'
+    #     % (ss50, ss84 - ss50, ss50 - ss16, sb50, sb84 - sb50, sb50 - sb16)))
+# ax_j.plot([0, lim_1], [0, lim_1], color='k', ls=':', lw=1, zorder=1)
 ax_j.set_xlim(0, lim_1)
 ax_j.set_ylim(0, lim_1)
 ax_j.set_xlabel(r'$\sigma_{\rm binary}$ [km/s]')
 ax_j.set_ylabel(r'$\sigma_{v_r,\,\rm stream}$ [km/s]')
-
-for ax_m, d1, truth_val, orient in [(ax_x, sb1, sb_rms1, 'vertical'), (ax_y, ss1, S_true1, 'horizontal')]:
-    ax_m.hist(d1, bins=edges1, density=True, orientation=orient, color=gd1_color, alpha=0.35, lw=0)
-    ax_m.hist(d1, bins=edges1, density=True, orientation=orient, histtype='step', color=gd1_color, lw=2)
-    p16, p50, p84 = np.percentile(d1, [16, 50, 84])
-    line = ax_m.axvline if orient == 'vertical' else ax_m.axhline
-    line(p50, color=gd1_color, ls='-', lw=1.5)
-    for q in (p16, p84):
-        line(q, color=gd1_color, ls=':', lw=1.5)
-    # line(truth_val, color='k', ls='--', lw=1.2)
-# if sb_cap1 < lim_1:
-#     ax_x.axvline(sb_cap1, color=gd1_color, ls='-.', lw=1.2)
-ax_x.set_ylim(bottom=0)
-ax_y.set_xlim(left=0)
-ax_x.tick_params(labelbottom=False, labelleft=False)
-ax_y.tick_params(labelleft=False, labelbottom=False)
-ss16, ss50, ss84 = np.percentile(ss1, [16, 50, 84])
-sb16, sb50, sb84 = np.percentile(sb1, [16, 50, 84])
-ax_x.set_title('%s-like, $r_{\\rm vir,0}$ = %g pc, %s, draw %i (%i binaries, %i in repeats)\n'
-               % ({'desi': 'DESI', 'via': 'Via'}[nibauer_survey], nibauer_focus_rvir,
-                  nibauer_baseline.replace('yr', ' yr'), k1, samp['n_bin'][k1], samp['n_bin_repeat'][k1])
-               + r'$\sigma_{\rm stream} = %.2f^{+%.2f}_{-%.2f}$, $\sigma_{\rm binary} = %.2f^{+%.2f}_{-%.2f}$ km/s'
-               % (ss50, ss84 - ss50, ss50 - ss16, sb50, sb84 - sb50, sb50 - sb16), fontsize=13)
-ax_c = fig.add_subplot(gs[0, 1])
-ax_c.axis('off')
-# ax_c.legend(handles=[plt.Line2D([], [], color=gd1_color, lw=2.5, label='posterior\n(68, 95%)'),
-#                      plt.Line2D([], [], color='k', ls='--', lw=1.2, label='truth'),
-#                      plt.Line2D([], [], color='0.4', ls='--', lw=1, label='true total'),
-#                      plt.Line2D([], [], color=gd1_color, ls='-.', lw=1.2, label=r'$\sigma_{\rm binary}$ cap')],
-#             loc='center', fontsize=10, frameon=False)
-# plt.savefig(plot_path+"gd1_%s_%s_rvir%g_%s_draw%i_joint.pdf" % (nibauer_survey,
-#             nibauer_focus_table.replace('_pooled', ''), nibauer_focus_rvir, nibauer_baseline, k1),
-#             dpi=300, bbox_inches='tight')
+# ax_j.set_title('%s-like, $r_{\\rm vir,0}$ = %g pc, %s (68, 95%%)'
+#                % ({'desi': 'DESI', 'via': 'Via'}[nibauer_survey], nibauer_focus_rvir,
+#                   nibauer_baseline.replace('yr', ' yr')), fontsize=13)
+ax_j.legend(handles=handles, loc='upper right', fontsize=10, frameon=False)
+# plt.savefig(plot_path+"gd1_%s_%s_rvir%g_%s_draw%s_joint.pdf" % (nibauer_survey,
+#             nibauer_focus_table.replace('_pooled', ''), nibauer_focus_rvir, nibauer_baseline,
+#             '-'.join(str(k) for k in k_draws)), dpi=300, bbox_inches='tight')
 # %%
 #### THE ABOVE PLOT AGAIN, BUT WHERE ALL STARS HAVE MULTIPLE EPOCHS ###
 # the joint + marginal posterior of one NUTS fit in which EVERY star of the Via catalog at rvir0 = 3 pc (1577
