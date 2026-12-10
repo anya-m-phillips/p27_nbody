@@ -640,6 +640,26 @@ print("boom saved")
 # DISPERSION VS WIDTH FOR THIN AND WIDE COMPONENTS, INCLUDING MOCK OBSERVATIONS
 from matplotlib.patches import Rectangle
 
+show_jarvis_model_fit = False #<-- True: draw this model's fit to the Jarvis+26 data (dashed line in the f_wide panel, x markers in the sigma panels)
+### noiseless fits with binary orbits (tt2 = caseII, + its supplemental sims) as open markers, dotted lines, per component:
+show_noiseless_binaries_wide = True  #<-- f_wide panel and the wide-component panel
+show_noiseless_binaries_thin = False #<-- the thin-component panel (grid + supplemental circles/stars/diamonds)
+show_single_component_binaries = True #<-- the GD-1 single-component with-binaries squares on the thin panel (needs show_gd1_single_component)
+show_noisy_examples = False #<-- True: draw the mock-observed (survey-noise) GD-1 rvir0 = 0.75 pc points from `files` below
+show_rvir_size_key = False #<-- True: add the marker-size key (R_vir,0 = 0.75 ... 6 pc) to the legend
+show_gd1_single_component = True #<-- True: add the GD-1 noiseless single-component fits (S_1comp) to the rightmost (thin) panel, as squares
+show_supplemental = False #<-- True: draw the supplemental GD-1 sims (2x f_bin, 2x N) in the two sigma panels
+
+# jarvis+26 published values: labelled on the plot, not in the legend. f_cocoon label sits inside the grey bar;
+#   the sigma boxes get arrows to a corner (cocoon: from above-left, thin: from above-right). offsets in points, hand-tuned.
+jarvis_label_fontsize = 19
+jarvis_annot = {'S_c':  dict(text=r'Jarvis+26 $\sigma_{\rm cocoon}$',      corner=(-1, +1), xytext=(-45, 45)),
+                'S_ts': dict(text=r'Jarvis+26 $\sigma_{\rm thin~stream}$', corner=(+1, 0), xytext=(90, 45))}
+thin_panel_ymax = 3.5 #<-- km/s; room for the thin-stream label above the box
+
+# open markers for the with-binaries points: white face (not 'none') so the dotted line doesn't show through
+open_scatter = lambda c: dict(facecolor='w', edgecolor=c, lw=2)
+
 def size_from_rvir(r):
     return 60*(np.asarray(r, dtype=float)/0.75)**0.7 # 60 -> ~250 pt^2 from 0.75 -> 6 pc
 
@@ -668,14 +688,24 @@ plt.subplots_adjust(wspace=0.25)
 # left panel: f_wide vs rvir0, GD-1 only (CMs), plus the mock-observed points
 axf = axs_ss[0]
 axf.axhspan(jarvis_fcocoon-jarvis_fcocoon_err, jarvis_fcocoon+jarvis_fcocoon_err, color='k', alpha=0.1)
-axf.axhline(t_jarvis_fit['f_cocoon'], **jarvis_fit_style)
+axf.text(0.95, jarvis_fcocoon-jarvis_fcocoon_err*0.9, r'Jarvis+26 $f_{\rm cocoon}$', transform=axf.get_yaxis_transform(), #<-- x in axes fraction, y in data
+         ha='right', va='bottom', fontsize=jarvis_label_fontsize)
+if show_jarvis_model_fit:
+    axf.axhline(t_jarvis_fit['f_cocoon'], **jarvis_fit_style)
 sel = (tt['orbit'] == 'gd1')
 order = np.argsort(tt['Rvir0'][sel])
 rr = np.asarray(tt['Rvir0'][sel])[order]
 ff = np.asarray(tt['f_cocoon'][sel])[order]
 axf.plot(x_axis_values(rr), ff, color=gd1_color, zorder=1)
 axf.scatter(x_axis_values(rr), ff, s=size_from_rvir(rr), marker='o', color=gd1_color, zorder=2)
-for ii, f in enumerate(files):
+if show_noiseless_binaries_wide:
+    sel2 = (tt2['orbit'] == 'gd1')
+    order2 = np.argsort(tt2['Rvir0'][sel2])
+    rr2 = np.asarray(tt2['Rvir0'][sel2])[order2]
+    ff2 = np.asarray(tt2['f_cocoon'][sel2])[order2]
+    axf.plot(x_axis_values(rr2), ff2, color=gd1_color, ls=':', zorder=1)
+    axf.scatter(x_axis_values(rr2), ff2, s=size_from_rvir(rr2), marker='o', zorder=2, **open_scatter(gd1_color))
+for ii, f in enumerate(files if show_noisy_examples else []):
     t_obs = Table.read(table_path+f, format='fits')
     row = t_obs[(t_obs['Rvir0']==0.75) & (t_obs['orbit']=='gd1')]
     axf.scatter(x_axis_values(row['Rvir0']), row['f_cocoon'], marker=markers[ii],
@@ -695,13 +725,21 @@ axf.minorticks_off() #<-- after set_xscale, which turns the log minor ticks back
 axf.set_ylim(bottom=0)
 # axf.set_title('GD-1')
 
+jarvis_texts = {} #<-- per axes, for keep_text_in_axes at the end
 for ax, (scol, ctitle, (jx, jxe, jy, jye)) in zip(axs_ss[1:], components):
-    # jarvis+26 published confidence region
+    # jarvis+26 published confidence region, labelled with an arrow to one of its corners
     ax.add_patch(Rectangle((jx-jxe, jy-jye), 2*jxe, 2*jye,
-                           color='k', alpha=0.1, lw=0, zorder=0, label='Values from Jarvis+26'))
+                           color='k', alpha=0.1, lw=0, zorder=0))
+    cx, cy = jarvis_annot[scol]['corner']
+    jarvis_texts[ax] = [ax.annotate(jarvis_annot[scol]['text'], xy=(jx + cx*jxe, jy + cy*jye),
+                                    xytext=jarvis_annot[scol]['xytext'], textcoords='offset points',
+                                    ha='center', va='center', fontsize=jarvis_label_fontsize,
+                                    arrowprops=dict(arrowstyle='->', color='k', lw=1.5, shrinkB=2))]
     # this model fit to the jarvis data
-    ax.plot(t_jarvis_fit[scol][0], t_jarvis_fit[scol][-1], marker='x', ls='--', color='k', markersize=10,
-               lw=1 , zorder=6, label='This model fit to Jarvis+26 data')
+    if show_jarvis_model_fit:
+        ax.plot(t_jarvis_fit[scol][0], t_jarvis_fit[scol][-1], marker='x', ls='--', color='k', markersize=10,
+                   lw=1 , zorder=6, label='This model fit to Jarvis+26 data')
+    show_bin = show_noiseless_binaries_wide if scol == 'S_c' else show_noiseless_binaries_thin
 
     # main grid: CMs, joined in order of rvir0
     for ii, orbit in enumerate(orbits[reordered]):
@@ -715,8 +753,20 @@ for ax, (scol, ctitle, (jx, jxe, jy, jye)) in zip(axs_ss[1:], components):
         ax.plot([None], [None], color=ccc[ii], marker='o', markersize=8,
                 label=orbit_titles[reordered][ii])#+r"; $r_{\rm peri}=%.1f~\rm kpc$"%pericenters_kpc[reordered][ii])
 
+        # main grid with binary orbits: open circles, dotted
+        if show_bin:
+            sel2 = (tt2['orbit'] == orbit)
+            order2 = np.argsort(tt2['Rvir0'][sel2])
+            xx2 = np.asarray(tt2[scol][sel2][:,0])[order2]
+            yy2 = np.asarray(tt2[scol][sel2][:,-1])[order2]
+            rr2 = np.asarray(tt2['Rvir0'][sel2])[order2]
+            ax.plot(xx2, yy2, color=ccc[ii], ls=':', zorder=1)
+            ax.scatter(xx2, yy2, s=size_from_rvir(rr2), marker='o', zorder=2, **open_scatter(ccc[ii]))
+    if show_bin: # one legend entry for the open style
+        ax.scatter([None], [None], s=size_from_rvir(1.5), marker='o', label='Main grid/binaries', **open_scatter('grey'))
+
     # survey-noise points, GD-1 rvir0 = 0.75 only
-    for ii, f in enumerate(files):
+    for ii, f in enumerate(files if show_noisy_examples else []):
         t_obs = Table.read(table_path+f, format='fits')
         row = t_obs[(t_obs['Rvir0']==0.75) & (t_obs['orbit']=='gd1')]
         is_bin = 'binaries' in labels[ii]
@@ -726,20 +776,21 @@ for ax, (scol, ctitle, (jx, jxe, jy, jye)) in zip(axs_ss[1:], components):
                    lw=1.5, zorder=4, label=labels[ii])
 
     # supplemental GD-1 sims
-    for case in [caseI]:
+    supp_cases = ([caseI, caseII] if show_bin else [caseI]) if show_supplemental else []
+    for case in supp_cases:
         t_supp = Table.read(table_path+case+"_supplemental.fits", format='fits')
         is_bin = 'binaries' in case
         for row in t_supp:
             sim = row['sim']
             if sim == 'gd1_2xN':
                 continue
+            supp_style = open_scatter(gd1_color) if is_bin else dict(color=gd1_color, edgecolor='k', lw=1)
             ax.scatter(row[scol][0], row[scol][-1], marker=supp_markers[sim],
-                       s=size_from_rvir(1.5) * (450/200), lw=2 if is_bin else 1, zorder=5, # same size as the 2xbinaries markers for every supplemental sim
-                       color='none' if is_bin else gd1_color, edgecolor=gd1_color if is_bin else 'k',
-                       label=supp_labels[sim]+('/binaries' if is_bin else '/CM'))
+                       s=size_from_rvir(1.5) * (450/200), zorder=5, # same size as the 2xbinaries markers for every supplemental sim
+                       label=supp_labels[sim]+('/binaries' if is_bin else '/CM'), **supp_style)
 
     # marker-size key
-    for r in [0.75, 1.5, 3., 6.]:
+    for r in ([0.75, 1.5, 3., 6.] if show_rvir_size_key else []):
         ax.scatter([None], [None], s=size_from_rvir(r), color='grey', label=r'$R_{\rm vir,0}=%g$ pc'%r)
 
     short = 'wide' if scol == 'S_c' else 'thin'
@@ -750,9 +801,77 @@ for ax, (scol, ctitle, (jx, jxe, jy, jye)) in zip(axs_ss[1:], components):
     ax.set_xlim(left=0)
     ax.set_ylim(bottom=0)
 
-### (the single-component fits that used to go on the far right panel are in their own figure, next cell)
+### GD-1 noiseless single-component fits (S_1comp), on the thin-component (rightmost) panel.
+###   squares in the GD-1 colour, dashed; with binary orbits open squares, dotted (if show_single_component_binaries)
+###   labelled by arrows to the rvir0 = 1.5 pc point, not in the legend. offsets in points, hand-tuned
+###   (CMs: text above-left of the point; with binary orbits: below-right):
+single_comp_annot = {False: dict(text='binary CMs',         xytext=(100, 70)),
+                     True:  dict(text='with binary\norbits', xytext=(85, -50))}
+single_comp_fontsize = 19 #<-- default (vedant.mplstyle) is 22
+single_comp_heading_pos = (0.63, 0.38) #<-- axes fraction, bottom-right corner of "GD-1 single component fits"
 
-axs_ss[2].legend(loc='upper left', bbox_to_anchor=[1.02, 1], fontsize=11)
+def keep_text_in_axes(ax, annots, pad_pt=4):
+    '''shift annotations' text (not their arrow targets) back inside ax if it sticks out past an edge.
+       call after all the plotting and axis limits are set. offsets are in points (textcoords='offset points').'''
+    from matplotlib.text import Text
+    fig = ax.figure
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
+    ab = ax.get_window_extent(renderer)
+    pad = pad_pt * fig.dpi / 72. #<-- points -> pixels
+    for an in annots:
+        tb = Text.get_window_extent(an, renderer) #<-- the text alone (Annotation's own includes the arrow)
+        dx = max(ab.x0 + pad - tb.x0, 0) + min(ab.x1 - pad - tb.x1, 0)
+        dy = max(ab.y0 + pad - tb.y0, 0) + min(ab.y1 - pad - tb.y1, 0)
+        if dx or dy:
+            x0, y0 = an.xyann
+            if an.anncoords == 'data': #<-- text placed in data coords: shift in display space, convert back
+                px, py = ax.transData.transform((x0, y0))
+                an.xyann = tuple(ax.transData.inverted().transform((px + dx, py + dy)))
+            else: #<-- 'offset points'
+                an.xyann = (x0 + dx*72./fig.dpi, y0 + dy*72./fig.dpi)
+
+single_comp_texts = []
+if show_gd1_single_component:
+    ax1c = axs_ss[2]
+    for tab, is_bin in ([(tt, False), (tt2, True)] if show_single_component_binaries else [(tt, False)]):
+        sel1 = (tab['orbit'] == 'gd1')
+        order1 = np.argsort(tab['Rvir0'][sel1])
+        xx1 = np.asarray(tab['S_1comp'][sel1][:,0])[order1]
+        yy1 = np.asarray(tab['S_1comp'][sel1][:,-1])[order1]
+        rr1 = np.asarray(tab['Rvir0'][sel1])[order1]
+        style1 = open_scatter(gd1_color) if is_bin else dict(color=gd1_color)
+        ax1c.plot(xx1, yy1, color=gd1_color, ls=':' if is_bin else '--', zorder=1)
+        ax1c.scatter(xx1, yy1, s=size_from_rvir(rr1), marker='s', zorder=3, **style1)
+        i15 = np.flatnonzero(rr1 == 1.5)[0] #<-- the rvir0 = 1.5 pc point (index 1 after sorting)
+        an = ax1c.annotate(single_comp_annot[is_bin]['text'], xy=(xx1[i15], yy1[i15]),
+                           xytext=single_comp_annot[is_bin]['xytext'], textcoords='offset points',
+                           color=gd1_color, ha='center', va='center', multialignment='center',
+                           fontsize=single_comp_fontsize,
+                           arrowprops=dict(arrowstyle='->', color=gd1_color, lw=1.5, shrinkB=6))
+        single_comp_texts.append(an)
+    # one heading for both single-component curves, bottom right of the panel
+    ax1c.text(*single_comp_heading_pos, 'GD-1 single\ncomponent fits', transform=ax1c.transAxes,
+              color=gd1_color, ha='right', va='bottom', multialignment='center', fontsize=single_comp_fontsize)
+
+    ax1c.set_xlim(0, 0.55)
+axs_ss[2].set_ylim(0, thin_panel_ymax)
+axs_ss[1].set_ylim(top=10)
+
+### wide panel: label the two clusters of grid points (CMs low in v_gsr, with binary orbits high).
+###   text position and arrow target both in data coords, hand-tuned
+wide_cluster_annot = [dict(text='binary CMs',         xy=(1.2, 2.2), xytext=(1.7, 1.2)),
+                      dict(text='with binary orbits', xy=(0.8, 5.6), xytext=(1.35, 4.4))]
+for wa in (wide_cluster_annot if show_noiseless_binaries_wide else wide_cluster_annot[:1]):
+    jarvis_texts[axs_ss[1]].append(
+        axs_ss[1].annotate(wa['text'], xy=wa['xy'], xytext=wa['xytext'], textcoords='data',
+                           ha='center', va='center', fontsize=single_comp_fontsize,
+                           arrowprops=dict(arrowstyle='->', color='k', lw=1.5, shrinkB=4)))
+
+# axs_ss[2].legend(loc='upper left', bbox_to_anchor=[1.02, 1], fontsize=11)
+jarvis_texts[axs_ss[2]] = jarvis_texts[axs_ss[2]] + single_comp_texts
+for ax, texts in jarvis_texts.items():
+    keep_text_in_axes(ax, texts) #<-- after every limit is final
 # plt.savefig("plots/jarvis_comparison_with_singlecomp_fits.pdf", dpi=300, bbox_inches='tight')
 plt.savefig("plots/jarvis_comparison.pdf", dpi=300, bbox_inches='tight')
 

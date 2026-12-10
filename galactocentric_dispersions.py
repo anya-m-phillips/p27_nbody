@@ -385,6 +385,16 @@ selections = {
 which_selection = 'gmm'
 gc_sel, obs_sel = selections[which_selection]
 
+### detrend the galactocentric residuals the same way final_datasets.py does the
+# observed ones: sc_straighter = orbit track AND a degree-5 polynomial in phi1 (every
+# key, fit to the trimmed stars, subtracted from all). the *_straight residuals above
+# only have the orbit track removed, so the stream's smooth offset from the orbit
+# would otherwise count as dispersion (and the quadrature-summed velocity widths
+# wouldn't match between frames). the polynomial is fit to the gc_sel stars.
+gc_poly_detrend = True
+if gc_poly_detrend:
+    gc_kms = simspect.poly_straightening(gc_kms, tc=[np.ones(len(gc_sel), dtype=bool), gc_sel])
+
 x_gc  = np.column_stack([gc_kms[k][gc_sel] for k in gc_keys])
 x_obs = np.column_stack([obs_coords_dict[k][obs_sel] for k in obs_keys])
 
