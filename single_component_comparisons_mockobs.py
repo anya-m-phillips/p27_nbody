@@ -692,13 +692,133 @@ ax.set_ylabel("$\\sigma_{\\rm binary}$ (%s) [km/s]" % ('fitted' if t_scan.meta['
 ax.legend(fontsize=12)
 # %%
 #-------------------------------------------------------#
+#   NOISE RESAMPLING of the single-component widths drawn in the Jarvis figure below
+#-------------------------------------------------------#
+# the <survey>_noise_{CoM,binaries} tables' S_1comp are ONE noise realization (the draw saved in the pickles).
+#   here: for each GD-1 rvir0 and both binary treatments, the same stars as gmm.py's `use` for noise=survey
+#   (the selection depends only on the catalog photometry, not on the noise draw), with n_resample fresh noise
+#   draws from the saved 1 sd errors:
+#     v_gsr       ~ N(0, rverr_<survey>)
+#     pm_phi1/2   ~ N(0, pm_err_gaia), -> v_phi1/2 with the CoM distances (as gmm.py)
+#     phi2        ~ N(0, pygaia DR3 position error / sqrt 2 at the catalog mG) (as final_datasets.survey_noise)
+#   and each is fit with one gaussian, x_err = those same errors (phi2: the position error; gmm.py uses 0 there,
+#   ~1e-5 deg, no difference). one diagonal gaussian is separable, so each dimension is fit on its own (1D Powell,
+#   = gmm.py's 4D S_1comp, and more robust). check: the saved draw is refit too (S_1comp_saved) and should match the
+#   table's S_1comp.
+# output: data/noise_resampling/<survey>_noise_1comp_resampled_n<n_resample>.fits, one row per
+#   (Rvir0, include_binaries, draw): S_1comp / M_1comp (4-vectors in resamp_keys order), N_fit, S_1comp_saved.
+#   read by the Jarvis figure below (median and 5-95% over draws). ~1 min.
+from pygaia.errors.astrometric import total_position_uncertainty
+n_resample = 50
+resamp_seed = 2027 #<-- default_rng([resamp_seed, rvir_index, include_binaries])
+resamp_keys = ['phi2', 'v_phi1', 'v_phi2', 'v_gsr'] #<-- gmm.py's keys, same order as its S_1comp
+resamp_dir = repo_path+"/data/noise_resampling/"
+resamp_file = resamp_dir+"%s_noise_1comp_resampled_n%i.fits" % (survey, n_resample)
+rerun_resampling = False #<-- True: redo it even if resamp_file exists
+
+def gmm_noisy_selection(dd, survey, sfx):
+    """gmm.py's `use` for noise=survey (cut & matched & good_pm & good_RV & nonrem), full length."""
+    N_all = len(dd['unbound'])
+    nd = dd['noise_catalog_photometry'+sfx]
+    mG = dd['catalog_photometry'+sfx]['mG']
+    rverr_all = nd['rverr_'+survey]
+    cut = dd['cut_for_catalog_photometry'+sfx]
+    matched = np.zeros(N_all, dtype=bool)
+    matched[cut] = dd['matched_to_catalog_photometry'+sfx]
+    good_pm = nd['pm_err_gaia']*(u.microarcsecond/u.yr).to(u.mas/u.yr) < 0.5
+    if survey == 'desi':
+        top_N_jarvis = np.zeros(N_all, dtype=bool)
+        top_N_jarvis[np.argsort(mG)[:N_jarvis]] = True #<-- argsort puts NaNs last
+        good_RV = top_N_jarvis & (rverr_all < 10.)
+    else:
+        good_RV = rverr_all < 5.
+    return cut & matched & good_pm & good_RV & dd['nonrem']
+
+def fit_widths_separable(x, xe):
+    """one gaussian per column (fit_one_component in 1D); returns mu, sigma (K-vectors)."""
+    out = [fit_one_component(x[:, [k]], xe[:, [k]]) for k in range(x.shape[1])]
+    return np.array([o[0][0] for o in out]), np.array([o[1][0] for o in out])
+
+if rerun_resampling or not os.path.exists(resamp_file):
+    os.makedirs(resamp_dir, exist_ok=True)
+    resamp_rows = []
+    for rvir_index, rvir in enumerate(rvirs):
+        with open(datapath+"gd1_%.2f.pickle" % rvir, 'rb') as handle:
+            dd = pickle.load(handle)
+        dist_km = dd['coords_obs'].distance.to(u.km).value
+        mas_yr_to_rad_s = (1*u.mas/u.yr).to(u.radian/u.s).value
+        for include_binaries in [False, True]:
+            sfx = '_primaries' if include_binaries else ''
+            use = gmm_noisy_selection(dd, survey, sfx)
+            sc = dd['sc_straighter'+sfx]
+            nd = dd['noise_catalog_photometry'+sfx]
+            x_true = np.column_stack([sc[k][use] for k in resamp_keys])
+            n_fit = int(use.sum())
+
+            # 1 sd errors, (n_fit, 4) in resamp_keys order
+            pos_err_deg = ((total_position_uncertainty(dd['catalog_photometry'+sfx]['mG'][use], 'dr3') / np.sqrt(2))
+                           * u.microarcsecond).to(u.deg).value
+            pm_err_masyr = nd['pm_err_gaia'][use]*(u.microarcsecond/u.yr).to(u.mas/u.yr)
+            vphi_err = dist_km[use] * pm_err_masyr * mas_yr_to_rad_s
+            xe = np.column_stack([pos_err_deg, vphi_err, vphi_err, nd['rverr_'+survey][use]])
+            if not np.all(np.isfinite(xe)):
+                raise ValueError("gd1 %.2f %s: %i non-finite errors" % (rvir, sfx, np.sum(~np.isfinite(xe))))
+
+            # the saved draw, as gmm.py adds it (check against the table's S_1comp)
+            saved = np.column_stack([nd['phi2'][use],
+                                     dist_km[use] * nd['pm_phi1'][use] * mas_yr_to_rad_s,
+                                     dist_km[use] * nd['pm_phi2'][use] * mas_yr_to_rad_s,
+                                     nd['v_gsr_'+survey][use]])
+            _, sig_saved = fit_widths_separable(x_true + saved, xe)
+
+            rng_rs = np.random.default_rng([resamp_seed, rvir_index, int(include_binaries)])
+            for d in tqdm(range(n_resample), desc='%.2f pc, %s' % (rvir, 'binaries' if include_binaries else 'CoM')):
+                x_obs = x_true + rng_rs.normal(0., xe) #<-- fresh draw in every dimension (phi2, v_phi1, v_phi2, v_gsr)
+                mu_d, sig_d = fit_widths_separable(x_obs, xe)
+                resamp_rows.append({'orbit': 'gd1', 'Rvir0': rvir, 'include_binaries': include_binaries,
+                                    'draw': d, 'N_fit': n_fit, 'M_1comp': mu_d, 'S_1comp': sig_d,
+                                    'S_1comp_saved': sig_saved})
+    t_rs = Table(rows=resamp_rows)
+    t_rs.meta['KEYS'] = ','.join(resamp_keys)
+    t_rs.meta['SURVEY'] = survey
+    t_rs.meta['NDRAW'] = n_resample
+    t_rs.meta['SEED'] = resamp_seed
+    t_rs.meta['SAMPLE'] = 'gmm.py noise=%s use mask, CoM (sfx="") or binaries (sfx="_primaries")' % survey
+    t_rs.meta['COMMENTS'] = ['fresh noise draws from the saved 1 sd errors; one gaussian per dimension with x_err',
+                             'phi2 error = pygaia DR3 position error / sqrt 2 at the catalog mG']
+    t_rs.write(resamp_file, overwrite=True)
+    print("wrote", resamp_file)
+
+t_rs = Table.read(resamp_file, format='fits')
+
+def resampled_widths(include_binaries, q=(5, 50, 95)):
+    """(rvirs, percentiles over draws (len(q), n_rvir, 4)) of S_1comp, for one binary treatment, rvir0 ascending."""
+    t = t_rs[t_rs['include_binaries'] == include_binaries]
+    rr = np.unique(t['Rvir0'])
+    return rr, np.array([np.percentile(t['S_1comp'][t['Rvir0'] == r], q, axis=0) for r in rr]).transpose(1, 0, 2)
+
+# check: the saved draw's refit vs the gmm.py table, and the resampled median / 5-95%
+for include_binaries in [False, True]:
+    t_chk = Table.read(table_path+"%s_noise_%s.fits" % (survey, 'binaries' if include_binaries else 'CoM'), format='fits')
+    t_chk = t_chk[t_chk['orbit'] == 'gd1']
+    rr, (lo, med, hi) = resampled_widths(include_binaries)
+    for k, r in enumerate(rr):
+        row = t_rs[(t_rs['include_binaries'] == include_binaries) & (t_rs['Rvir0'] == r)][0]
+        S_tab = t_chk['S_1comp'][np.isclose(t_chk['Rvir0'], r)][0]
+        print("%-8s %.2f pc N=%i | phi2: table %.4f, saved refit %.4f, resampled %.4f [%.4f, %.4f] | "
+              "v_gsr: table %.3f, saved refit %.3f, resampled %.3f [%.3f, %.3f]"
+              % ('binaries' if include_binaries else 'CoM', r, row['N_fit'], S_tab[0], row['S_1comp_saved'][0],
+                 med[k, 0], lo[k, 0], hi[k, 0], S_tab[-1], row['S_1comp_saved'][-1], med[k, -1], lo[k, -1], hi[k, -1]))
+
+# %%
+#-------------------------------------------------------#
 #   A FINAL FIG THAT JUST HAS THE JARVIS BOX FOR THE THIN STREAM AND THE SINGLE COMPONENT FITS WITH `survey` NOISE
 #   (moved here from results.py, 15 Nov). GD-1, <survey>_noise_binaries table, S_1comp = one gaussian fit
 #   to the survey-selected stars (desi: the 679 brightest), with binary orbital motion in the RVs. joined in
 #   rvir0 order, marker size = rvir0. (there's no via10hr gmm.py table, so survey='via10hr' fails here.)
 show_CoM = True #<-- also draw <survey>_noise_CoM's S_1comp (same selection idea, CoM RVs, i.e. no binary motion)
 add_errbars = False
-show_noiseless_thin = True #<-- also draw the THIN component (S_ts) of the noiseless two-component fit, for comparison
+show_noiseless_thin = False #<-- also draw the THIN component (S_ts) of the noiseless two-component fit, for comparison
 noiseless_thin_case = "noiseless_CoM" #<-- or "noiseless_binaries" (thin sigma_vgsr ~0.05 km/s higher)
 f_repeat_plot = 1.0#f_repeat_nominal #<-- which f_repeat of the repeat scan to draw as "analogous to Nibauer+26"
 show_nibauer = False #<-- also draw the NUTS sigma_stream with Nibauer+26's Eq. 1 (independent epochs, shared=False),
@@ -744,9 +864,18 @@ def gd1_color_from_results():
 
 gd1_color = gd1_color_from_results()
 
-t_1c = Table.read(table_path+"%s_noise_binaries.fits" % survey, format='fits')
-t_1c = t_1c[t_1c['orbit']=='gd1']
-t_1c = t_1c[np.argsort(t_1c['Rvir0'])]
+# the single-component widths: median over the n_resample noise draws of the cell above (needs t_rs / resampled_widths;
+#   run that cell first), error bars = 5-95% over the draws. (until 11 Dec these were the one saved draw,
+#   <survey>_noise_{binaries,CoM}.fits' S_1comp.) columns in resamp_keys order, so [:,0] = phi2, [:,-1] = v_gsr.
+show_resample_errbars = True #<-- the 5-95% bars (in sigma_phi2 they're ~0: Gaia position errors are ~1e-5 deg)
+rs_rvir_bin, (rs_lo_bin, rs_med_bin, rs_hi_bin) = resampled_widths(True)
+rs_rvir_com, (rs_lo_com, rs_med_com, rs_hi_com) = resampled_widths(False)
+
+def resample_errorbar(rr, lo, med, hi, **kw):
+    if show_resample_errbars:
+        ax.errorbar(med[:,0], med[:,-1], xerr=[med[:,0] - lo[:,0], hi[:,0] - med[:,0]],
+                    yerr=[med[:,-1] - lo[:,-1], hi[:,-1] - med[:,-1]],
+                    fmt='none', elinewidth=1.5, capsize=3, zorder=3, **kw)
 
 fig, ax = plt.subplots()
 
@@ -758,9 +887,10 @@ ax.add_patch(Rectangle((jarvis_sphi2_ts-jarvis_sphi2_ts_err, jarvis_svgsr_ts-jar
 #         lw=1, zorder=6, label='This model fit to Jarvis+26 data')
 
 # noise, with binaries, one component: open grey circles, as they were on the panel above
-ax.plot(t_1c['S_1comp'][:,0], t_1c['S_1comp'][:,-1], color='k', ls=':', lw=1, zorder=3, alpha=0.5)
-ax.scatter(t_1c['S_1comp'][:,0], t_1c['S_1comp'][:,-1], marker='o',
-           s=size_from_rvir(t_1c['Rvir0']),
+resample_errorbar(rs_rvir_bin, rs_lo_bin, rs_med_bin, rs_hi_bin, ecolor='k', alpha=0.5)
+ax.plot(rs_med_bin[:,0], rs_med_bin[:,-1], color='k', ls=':', lw=1, zorder=3, alpha=0.5)
+ax.scatter(rs_med_bin[:,0], rs_med_bin[:,-1], marker='o',
+           s=size_from_rvir(rs_rvir_bin),
            color='none', edgecolor='k', lw=1.5, zorder=4, alpha=0.5)#,
         #    label='DESI-like noise, with binaries;\nsingle component')
 
@@ -784,12 +914,10 @@ ax.scatter(t_1c['S_1comp'][:,0], t_1c['S_1comp'][:,-1], marker='o',
                 #  % (t_rep['N_obs'][0], t_rep['N_repeat'][0]))
 
 if show_CoM:
-    t_1c_com = Table.read(table_path+"%s_noise_CoM.fits" % survey, format='fits')
-    t_1c_com = t_1c_com[t_1c_com['orbit']=='gd1']
-    t_1c_com = t_1c_com[np.argsort(t_1c_com['Rvir0'])]
-    ax.plot(t_1c_com['S_1comp'][:,0], t_1c_com['S_1comp'][:,-1], color='k', ls=':', lw=1, zorder=3, alpha=0.5)
-    ax.scatter(t_1c_com['S_1comp'][:,0], t_1c_com['S_1comp'][:,-1], marker='o',
-               s=size_from_rvir(t_1c_com['Rvir0']),
+    resample_errorbar(rs_rvir_com, rs_lo_com, rs_med_com, rs_hi_com, ecolor='k', alpha=0.5)
+    ax.plot(rs_med_com[:,0], rs_med_com[:,-1], color='k', ls=':', lw=1, zorder=3, alpha=0.5)
+    ax.scatter(rs_med_com[:,0], rs_med_com[:,-1], marker='o',
+               s=size_from_rvir(rs_rvir_com),
                color='k', edgecolor='w', lw=1.5, zorder=4, alpha=0.5)#,
             #    label='DESI-like noise, CMs;\nsingle component')
 
@@ -816,9 +944,7 @@ if show_nibauer:
         if len(t_nib) != 1:
             raise ValueError("expected one rvir0 = %g row in %s, got %i" % (nibauer_focus_rvir, nibauer_focus_table, len(t_nib)))
     t_nib = t_nib[np.argsort(t_nib['Rvir0'])]
-    t_nib_x = Table.read(table_path+"%s_noise_CoM.fits" % survey, format='fits')
-    t_nib_x = t_nib_x[t_nib_x['orbit']=='gd1']
-    nib_x = np.array([t_nib_x['S_1comp'][np.isclose(t_nib_x['Rvir0'], r), 0][0] for r in t_nib['Rvir0']])
+    nib_x = np.array([rs_med_com[np.isclose(rs_rvir_com, r), 0][0] for r in t_nib['Rvir0']]) #<-- resampled median CoM sigma_phi2
     nib_y = np.asarray(t_nib['sigma_stream'])
     if nibauer_err == 'pooled':
         nib_lo, nib_hi = np.asarray(t_nib['sigma_stream_p16']), np.asarray(t_nib['sigma_stream_p84'])
@@ -836,23 +962,25 @@ if show_nibauer:
 # annotations: text at the left edge of the panel, arrow to the leftmost (smallest sigma_phi2) point of each series.
 #   text_dy = vertical nudge of the text relative to that point [km/s], to move labels off each other / the data.
 #   rank = which point to point at, counting up in sigma_phi2 (0 = leftmost = most diffuse progenitor, 1 = second, ...).
-#   offset_pts = (dx, dy) [points]: if given, put the text at that offset from the point instead (left-aligned,
-#   so (+dx, -dy) = below and to the right), and ignore text_x / text_dy.
+#   offset_pts = (dx, dy) [points]: if given, put the text at that offset from the point instead, and ignore
+#   text_x / text_dy. either way the text is CENTRED on its position (text_x / offset_pts = the text's centre).
 def annotate_leftmost(xs, ys, text, text_dy=0.0, text_x=0.3, color='k', rank=0, offset_pts=None):
     xs, ys = np.asarray(xs, dtype=float), np.asarray(ys, dtype=float)
     k = np.argsort(xs)[rank]
     if offset_pts is None:
-        xytext, textcoords, ha = (text_x, ys[k]+text_dy), ('axes fraction', 'data'), 'right'
+        xytext, textcoords = (text_x, ys[k]+text_dy), ('axes fraction', 'data')
     else:
-        xytext, textcoords, ha = offset_pts, 'offset points', 'left'
+        xytext, textcoords = offset_pts, 'offset points'
     ax.annotate(text, xy=(xs[k], ys[k]), xycoords='data',
                 xytext=xytext, textcoords=textcoords,
-                ha=ha, va='center', fontsize=13, zorder=7,
+                ha='center', va='center', fontsize=13, zorder=7,
                 arrowprops=dict(arrowstyle='->', color=color,
                                  lw=1, shrinkA=2, shrinkB=6))
 
-annotate_leftmost(t_1c['S_1comp'][:,0], t_1c['S_1comp'][:,-1],
-                  'with binary orbits\n+ DESI-like\nobservations', text_dy=-0.4, text_x=0.3, color='0.5')
+annotate_leftmost(rs_med_bin[:,0], 
+                  rs_med_bin[:,-1],
+                  'with binary orbits\n+ DESI-like\nobservations', 
+                  text_dy=-0.4, text_x=0.19, color='0.5') #<-- centre; was right edge at 0.3
 
 
 # annotate_leftmost(t_rep['S_phi2'], t_rep[rep_series],
@@ -861,10 +989,10 @@ annotate_leftmost(t_1c['S_1comp'][:,0], t_1c['S_1comp'][:,-1],
 #                   text_dy=0.4,
 #                   color=gd1_color)
 if show_CoM:
-    annotate_leftmost(t_1c_com['S_1comp'][:,0],
-                      t_1c_com['S_1comp'][:,-1],
+    annotate_leftmost(rs_med_com[:,0],
+                      rs_med_com[:,-1],
                       'binary CMs\n+ DESI-like\nobservations',
-                      rank=1, offset_pts=(25, -15)) #<-- second most diffuse point; text below + right of it
+                      rank=0, offset_pts=(-50, 75), color='0.5') #<-- second most diffuse point; text above + right of it
 if show_noiseless_thin:
     annotate_leftmost(t_ts['S_ts'][:,0], t_ts['S_ts'][:,-1],
                       'thin component only' + (' (binaries)' if ts_is_bin else ''),
@@ -877,14 +1005,24 @@ if show_nibauer:
         annotate_leftmost(nib_x, nib_y, 'Nibauer+26 method',
                           rank=2, offset_pts=(25, 5), color=gd1_color) #<-- hand-tuned: right of the 3rd (highest) point
 
-# marker-size key
-# for r in [0.75, 1.5, 3., 6.]:
-#     ax.scatter([None], [None],
-#                marker='o',
-#                s=size_from_rvir(r),
-#                color='grey',
-#                label=r'$R_{\rm vir,0}=%g$ pc'%r
-#                )
+# marker-size key: grey circles at each rvir0's marker size, in their own legend (nothing else has a label)
+show_rvir_size_key = True
+rvir_key_y = 1.01 #<-- bottom of the key, just above the panel (axes fraction)
+if show_rvir_size_key:
+    # one row of four markers, with "R_vir,0 =" to their left; the two together are centred over the panel.
+    #   the legend has no title slot on the left, so the label is a separate text, placed after measuring both.
+    rvir_handles = [ax.scatter([], [], marker='o', s=size_from_rvir(r), color='0.6', edgecolor='k', lw=1,
+                               label=r'%g pc' % r) for r in rvirs]
+    rvir_leg = ax.legend(handles=rvir_handles, loc='lower left', bbox_to_anchor=(0, rvir_key_y), borderaxespad=0,
+                         fontsize=13, ncol=4, columnspacing=1.0, handletextpad=0.3, frameon=False)
+    rvir_key_txt = ax.text(0, 0, r'$R_{\rm vir,0}=$', transform=ax.transAxes, ha='right', va='center', fontsize=15)
+    fig.canvas.draw()
+    to_axes = ax.transAxes.inverted()
+    lb = rvir_leg.get_window_extent().transformed(to_axes)
+    tb = rvir_key_txt.get_window_extent().transformed(to_axes)
+    x_split = 0.5 - 0.5*(tb.width + lb.width) + tb.width #<-- text's right edge = legend's left edge
+    rvir_leg.set_bbox_to_anchor((x_split, rvir_key_y), transform=ax.transAxes)
+    rvir_key_txt.set_position((x_split, 0.5*(lb.y0 + lb.y1)))
 
 # ax.set_title('GD-1, DESI-like noise, %i brightest; single component, with binaries' % n_obs, fontsize=14)
 ax.set_xlabel(r'$\sigma_{\phi_2}~[\degree]$')
@@ -898,17 +1036,19 @@ ax.set_ylim(bottom=0)
 #            labelspacing=1.2)
 # (legend replaced by an annotation on the jarvis box, arrow to its bottom right corner)
 ax.annotate('GD-1 thin stream\nfrom Jarvis+26',
-            xy=(jarvis_sphi2_ts+jarvis_sphi2_ts_err, jarvis_svgsr_ts), xycoords='data',
-            xytext=(30, -30), textcoords='offset points', #<-- text position relative to the corner [points]
-            ha='left', va='top', fontsize=13, zorder=7,
+            xy=(jarvis_sphi2_ts+jarvis_sphi2_ts_err, jarvis_svgsr_ts-jarvis_svgsr_ts_err), xycoords='data',
+            xytext=(50, -40), textcoords='offset points', #<-- text (top centre) relative to the corner [points]
+            ha='center', va='top', fontsize=13, zorder=7,
             arrowprops=dict(arrowstyle='->', color='0.7', lw=1, shrinkA=2, shrinkB=0))
 
 fname = plot_path+"jarvis_comparison_single_component"
 if add_errbars==True:
     fname+="_with_errs"
 
-# plt.savefig(fname+".pdf",
-#             dpi=300, bbox_inches='tight')
+plt.savefig(fname+".pdf",
+            dpi=300, bbox_inches='tight')
+
+# %%
 
 # %%
 ### per-draw NUTS medians: sigma_stream vs sigma_binary, one point per draw of the 160 stars + 35 repeats ###
@@ -1075,11 +1215,16 @@ ax_c.legend(handles=[plt.Line2D([], [], color=gd1_color, lw=2.5, label='pooled\n
 # truth (commented out, dashed in the draw's colour): that draw's noiseless CoM dispersion of its 160 stars and
 #   rms true binary motion, and the true total width sqrt(S_true^2 + rms^2) as an arc.
 # plot_draws = [16, 0, 2, 4]
-plot_draws = [0,1,2,3,16]#,5,6,7,8,9]
+# plot_draws = [0,1,2,3,16]#,5,6,7,8,9]
+import cmasher as cmr
+plot_draws = [0,10,20, 30, 40]
 
 r_draws = np.median(np.hypot(samp['sigma_stream'], samp['sigma_binary']), axis=1)
 k_draws = [int(np.argsort(r_draws)[len(r_draws)//2]) if d == 'median' else int(d) for d in plot_draws]
-draw_colors = [gd1_color] if len(k_draws) == 1 else [plt.cm.tab10(i % 10) for i in range(len(k_draws))]
+
+# draw_colors = ["#201E1F","#902F10", "#FF4000", "#FAAA8D", "#50B2C0"]
+draw_colors = cmr.sapphire(np.linspace(0, 0.9, len(plot_draws)))
+# draw_colors = [gd1_color] if len(k_draws) == 1 else [plt.cm.tab10(i % 10) for i in range(len(k_draws))]
 
 lim_1 = 1.05*max(np.percentile(np.concatenate([samp['sigma_stream'][k], samp['sigma_binary'][k]]), 99.5)
                  for k in k_draws)
@@ -1119,10 +1264,24 @@ ax_j.set_ylabel(r'$\sigma_{v_r,\,\rm stream}$ [km/s]')
 # ax_j.set_title('%s-like, $r_{\\rm vir,0}$ = %g pc, %s (68, 95%%)'
 #                % ({'desi': 'DESI', 'via': 'Via'}[nibauer_survey], nibauer_focus_rvir,
 #                   nibauer_baseline.replace('yr', ' yr')), fontsize=13)
-ax_j.legend(handles=handles, loc='upper right', fontsize=10, frameon=False)
+ax_j.legend(handles=handles, loc='upper right', fontsize=15, frameon=False)
+
+plt.savefig(plot_path+"gd1_jake_analog_resampled.pdf", dpi=300, bbox_inches='tight')
+
 # plt.savefig(plot_path+"gd1_%s_%s_rvir%g_%s_draw%s_joint.pdf" % (nibauer_survey,
 #             nibauer_focus_table.replace('_pooled', ''), nibauer_focus_rvir, nibauer_baseline,
 #             '-'.join(str(k) for k in k_draws)), dpi=300, bbox_inches='tight')
+
+
+# %%
+# NOW MAKE THE SAME PLOT AS WAS SAVED AS jarvis_comparison_singlecomponent.pdf
+# but with the pooled posteriors of the Nibauer-like sigma_stream measurement over 50 draws. 
+# use the 5-95% range in posterior NUTS samples. 
+
+
+
+
+
 # %%
 #### THE ABOVE PLOT AGAIN, BUT WHERE ALL STARS HAVE MULTIPLE EPOCHS ###
 # the joint + marginal posterior of one NUTS fit in which EVERY star of the Via catalog at rvir0 = 3 pc (1577

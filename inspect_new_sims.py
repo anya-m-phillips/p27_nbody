@@ -6,10 +6,10 @@ script_path = repo_path+"/scripts"
 import petar
 import numpy as np
 
-from scipy.stats import binned_statistic
-from scipy.optimize import curve_fit
-from scipy.ndimage import gaussian_filter1d
-from scipy.interpolate import CubicSpline
+# from scipy.stats import binned_statistic
+# from scipy.optimize import curve_fit
+# from scipy.ndimage import gaussian_filter1d
+# from scipy.interpolate import CubicSpline
 
 
 # import astropy.coordinates as coord
@@ -22,22 +22,22 @@ from astropy.table import Table
 import gala.coordinates as gc
 import gala.dynamics as gd
 import gala.potential as gp
-from gala.dynamics import mockstream as ms
+# from gala.dynamics import mockstream as ms
 from gala.units import galactic
 from gala.coordinates import reflex_correct
 
 import matplotlib.pyplot as plt
 # %matplotlib inline
-from mpl_toolkits.axes_grid1 import make_axes_locatable
-import matplotlib.colors as mcolors
-import matplotlib.cm as cm
-from matplotlib.gridspec import GridSpec
-from matplotlib.lines import Line2D
+# from mpl_toolkits.axes_grid1 import make_axes_locatable
+# import matplotlib.colors as mcolors
+# import matplotlib.cm as cm
+# from matplotlib.gridspec import GridSpec
+# from matplotlib.lines import Line2D
 plt.style.use(script_path+'/vedant.mplstyle')
 # %config InlineBackend.figure_format='retina'
-from matplotlib.cm import ScalarMappable
-from matplotlib.colors import Normalize
-from matplotlib.colors import LinearSegmentedColormap
+# from matplotlib.cm import ScalarMappable
+# from matplotlib.colors import Normalize
+# from matplotlib.colors import LinearSegmentedColormap
 
 from tqdm import tqdm
 
@@ -47,7 +47,7 @@ import PETAR_ANALYSIS_FUNCTIONS as paf
 # from get_escapers import rms, make_key, dedupe_true_copies
 
 # first import... very beefy...
-from sklearn.mixture import GaussianMixture
+# from sklearn.mixture import GaussianMixture
 from pygaia.errors.astrometric import parallax_uncertainty, proper_motion_uncertainty, total_proper_motion_uncertainty, total_position_uncertainty
 # %%
 
