@@ -341,9 +341,106 @@ def gaia_from_isochrone(m0_query, iso, bands=ISO_BANDS, max_phase=5, max_eep=POS
     return phot[bands[0]], phot[bands[1]], phot[bands[2]], on_iso
 
 
-def load_gaia_catalog(orbit):
+def load_gaia_catalog(orbit, deredden=False, **dered_kwargs):
+    """
+    the BPW25 Gaia member catalog for `orbit` (data/bpw25_catalogs/<orbit>.fits).
+    deredden=True adds the extinction columns from deredden_gaia_catalog
+    (dered_kwargs go to it); the observed columns are left as they are.
+    """
     catalog = Table.read(repo_path+'/data/bpw25_catalogs/%s.fits'%orbit)
+    if deredden:
+        catalog = deredden_gaia_catalog(catalog, **dered_kwargs)
     return catalog
+
+
+### ------------------------------------------------------------------------ ###
+###  dust: SFD E(B-V) + Babusiaux+18 colour-dependent Gaia coefficients      ###
+### ------------------------------------------------------------------------ ###
+### NOTES:
+###   - SFD (2D, full column) rather than Bayestar19 (3D): the stream stars are
+###     at |b| > 5 deg and > 7 kpc, i.e. behind essentially all the dust, and
+###     Bayestar19 has no reliable distances out there (checked on gd1: 1 of
+###     1578 stars inside its reliable range, best-fit values quantized at 0.06).
+###   - SFD E(B-V) is rescaled by 0.86 (Schlafly & Finkbeiner 2011), then
+###     A0 = 3.1 E(B-V) as in Babusiaux+18 (Gaia Collaboration 2018, A&A 616,
+###     A10, Eq. 1 + Table 1). their k_X = A_X / A0 depends on the INTRINSIC
+###     colour, so it's iterated from the observed one.
+###   - Babusiaux+18 fit k_X for 3500 < Teff < 10000 K and 0.01 < A0 < 5 mag;
+###     every BPW25 star is in that range (A0 <= 0.5 for gd1).
+
+SFD_MAP_DIR = '/n/holystore01/LABS/conroy_lab/Lab/pac/dustmaps/sfd' # read-only (coworker's lab storage)
+
+# Babusiaux+18 Table 1: k_X = c1 + c2 c0 + c3 c0^2 + c4 c0^3 + c5 A0 + c6 A0^2 + c7 c0 A0, c0 = (BP-RP)_0
+GAIA_EXT_COEFFS = {
+    'G':  (0.9761, -0.1704,  0.0086,  0.0011, -0.0438, 0.0013,  0.0099),
+    'BP': (1.1517, -0.0871, -0.0333,  0.0173, -0.0230, 0.0006,  0.0043),
+    'RP': (0.6104, -0.0170, -0.0026, -0.0017, -0.0078, 0.00005, 0.0006),
+}
+
+def sfd_ebv(ra, dec, map_dir=SFD_MAP_DIR):
+    """
+    SFD (1998) E(B-V) at (ra, dec) [deg], NOT rescaled. needs the `dustmaps`
+    package (in petar_env); the map is read from map_dir, no config file needed.
+    """
+    import warnings
+    with warnings.catch_warnings(): #<-- dustmaps warns about the missing ~/.dustmapsrc; map_dir makes it irrelevant
+        warnings.simplefilter('ignore')
+        from dustmaps.sfd import SFDQuery #<-- here, so importing noise doesn't need dustmaps
+    c = SkyCoord(np.asarray(ra, dtype=np.float64)*u.deg, np.asarray(dec, dtype=np.float64)*u.deg)
+    return np.asarray(SFDQuery(map_dir=map_dir)(c), dtype=np.float64)
+
+def gaia_extinction(A0, bp_rp_obs, n_iter=10):
+    """
+    Gaia G, BP, RP extinctions from A0 and the OBSERVED BP-RP, with the
+    Babusiaux+18 colour-dependent coefficients. the coefficients want the
+    intrinsic colour, so iterate (BP-RP)_0 = BP-RP - (A_BP - A_RP); converges
+    in ~3 steps at these A0. NaN colours pass through.
+
+    Returns
+    -------
+    A : dict 'G', 'BP', 'RP' of (N,) float64 [mag]
+    bp_rp0 : (N,) float64, the dereddened colour
+    """
+    A0 = np.asarray(A0, dtype=np.float64)
+    bp_rp_obs = np.asarray(bp_rp_obs, dtype=np.float64)
+    bp_rp0 = bp_rp_obs.copy()
+    for _ in range(n_iter):
+        A = {}
+        for band, (c1, c2, c3, c4, c5, c6, c7) in GAIA_EXT_COEFFS.items():
+            k = (c1 + c2*bp_rp0 + c3*bp_rp0**2 + c4*bp_rp0**3
+                 + c5*A0 + c6*A0**2 + c7*bp_rp0*A0)
+            A[band] = k*A0
+        bp_rp0 = bp_rp_obs - (A['BP'] - A['RP'])
+    return A, bp_rp0
+
+def deredden_gaia_catalog(catalog, ebv_scale=0.86, Rv=3.1, map_dir=SFD_MAP_DIR):
+    """
+    add extinction + dereddened photometry to a Gaia catalog (needs 'ra', 'dec',
+    'phot_g_mean_mag', 'bp_rp'). returns a copy with the new columns:
+      'ebv_sfd'           raw SFD E(B-V)
+      'A0'                Rv * ebv_scale * ebv_sfd  (A0 = 3.1 E(B-V), SF11-rescaled)
+      'A_G', 'A_BP', 'A_RP'
+      'phot_g_mean_mag0'  phot_g_mean_mag - A_G
+      'bp_rp0'            bp_rp - (A_BP - A_RP)
+    the observed 'phot_g_mean_mag' / 'bp_rp' are untouched.
+    """
+    out = catalog.copy()
+    ebv = sfd_ebv(out['ra'], out['dec'], map_dir=map_dir)
+    A0 = Rv*ebv_scale*ebv
+    G = np.ma.filled(np.ma.asarray(out['phot_g_mean_mag'], dtype=np.float64), np.nan)
+    bp_rp = np.ma.filled(np.ma.asarray(out['bp_rp'], dtype=np.float64), np.nan)
+    A, bp_rp0 = gaia_extinction(A0, bp_rp)
+    out['ebv_sfd'] = ebv
+    out['A0'] = A0
+    for band in ('G', 'BP', 'RP'):
+        out['A_'+band] = A[band]
+    out['phot_g_mean_mag0'] = G - A['G']
+    out['bp_rp0'] = bp_rp0
+    out.meta['DUSTMAP'] = 'SFD98'
+    out.meta['EBVSCALE'] = ebv_scale
+    out.meta['RV'] = Rv
+    out.meta['EXTCOEF'] = 'Babusiaux+18 Table 1'
+    return out
 
 
 ### ------------------------------------------------------------------------ ###
@@ -675,7 +772,7 @@ def trim_obstream_percentile(sc, p=[1,99],
 
 def assign_photometry_from_catalog(gaia_iso, distances, catalog, track,
                                    N=None, eligible=None, G_key='Gaia_G_EDR3',
-                                   **teff_kwargs):
+                                   dereddened=False, **teff_kwargs):
     """
     Paint real catalog photometry onto the N-body stars by rank in apparent G:
     the brightest N-body star gets the brightest catalog star's G and BP-RP,
@@ -700,6 +797,17 @@ def assign_photometry_from_catalog(gaia_iso, distances, catalog, track,
     eligible : (N_sim,) bool or None. only these N-body stars can receive
         catalog photometry (e.g. unbound & nonrem & trim, so the catalog isn't
         spent on progenitor stars). None -> every star with a finite apparent G.
+    dereddened : bool. False (default) = the observed catalog photometry is
+        used for everything, as before. True = needs the columns from
+        deredden_gaia_catalog (load_gaia_catalog(orbit, deredden=True)), and:
+          - the catalog is RANKED by the dereddened G ('phot_g_mean_mag0'),
+            since the isochrone mags it's matched against have no dust;
+          - log_Teff comes from the dereddened colour ('bp_rp0');
+          - absolute 'G' (and 'z', 'iso_dist') are dereddened too;
+          - 'mG', 'BP_RP' and 'mz' stay OBSERVED (extincted), because they
+            set the survey errors (S/N), and a transplanted catalog star keeps
+            its own extinction;
+          - extra keys 'mG0', 'BP_RP0', 'A_G'.
     teff_kwargs : go to Teff_from_gaia_color_temp_relation (deg, G_max).
 
     Returns
@@ -708,7 +816,8 @@ def assign_photometry_from_catalog(gaia_iso, distances, catalog, track,
         unmatched. same keys as final_datasets' photdict -- 'G', 'BP_RP', 'z',
         'log_Teff' (absolute), 'mG', 'mz' (apparent) -- plus
         'iso_dist' and 'catalog_index' (int, row of `catalog` used, -1 if
-        unmatched). 'log_Teff' is also NaN for matched stars whose BP-RP is
+        unmatched) (+ 'mG0', 'BP_RP0', 'A_G' if dereddened). 'log_Teff' is
+        also NaN for matched stars whose BP-RP is
         outside the colour range of the fit (e.g. stars bluer than the model
         HB), which then get NaN Via errors. 'iso_dist' is a diagnostic only:
         the CMD distance to the nearest isochrone point (nearest_isochrone_point,
@@ -728,14 +837,23 @@ def assign_photometry_from_catalog(gaia_iso, distances, catalog, track,
 
     mG_cat = np.ma.filled(np.ma.asarray(catalog['phot_g_mean_mag'], dtype=np.float64), np.nan)
     BP_RP_cat = np.ma.filled(np.ma.asarray(catalog['bp_rp'], dtype=np.float64), np.nan)
-    usable = np.isfinite(mG_cat) & np.isfinite(BP_RP_cat)
+    if dereddened:
+        if 'phot_g_mean_mag0' not in catalog.colnames:
+            raise ValueError('dereddened=True needs the deredden_gaia_catalog columns '
+                             '(load_gaia_catalog(orbit, deredden=True))')
+        mG0_cat = np.asarray(catalog['phot_g_mean_mag0'], dtype=np.float64)
+        BP_RP0_cat = np.asarray(catalog['bp_rp0'], dtype=np.float64)
+    else:
+        mG0_cat, BP_RP0_cat = mG_cat, BP_RP_cat #<-- no dust: intrinsic == observed
+    usable = np.isfinite(mG_cat) & np.isfinite(BP_RP_cat) & np.isfinite(mG0_cat) & np.isfinite(BP_RP0_cat)
 
-    ### STEP 2: rank both by apparent G, brightest first.
+    ### STEP 2: rank both by apparent G, brightest first (the catalog by its
+    # dereddened G if dereddened, to match the dust-free isochrone mags).
     # argsort over index subsets, so NaNs / ineligible stars never enter
     sim_rank = np.flatnonzero(rankable)
     sim_rank = sim_rank[np.argsort(mG_iso[sim_rank], kind='stable')]
     cat_rank = np.flatnonzero(usable)
-    cat_rank = cat_rank[np.argsort(mG_cat[cat_rank], kind='stable')]
+    cat_rank = cat_rank[np.argsort(mG0_cat[cat_rank], kind='stable')]
 
     n_match = len(cat_rank) if N is None else int(N)
     if n_match > len(cat_rank):
@@ -757,23 +875,29 @@ def assign_photometry_from_catalog(gaia_iso, distances, catalog, track,
     catalog_index = np.full(n_sim, -1, dtype=int)
     catalog_index[sim_idx] = cat_idx
 
-    mG = np.full(n_sim, np.nan)
+    mG = np.full(n_sim, np.nan)      #<-- observed: sets the survey errors
     BP_RP = np.full(n_sim, np.nan)
+    mG0 = np.full(n_sim, np.nan)     #<-- dereddened (== observed if not dereddened)
+    BP_RP0 = np.full(n_sim, np.nan)
     mG[sim_idx] = mG_cat[cat_idx]
     BP_RP[sim_idx] = BP_RP_cat[cat_idx]
+    mG0[sim_idx] = mG0_cat[cat_idx]
+    BP_RP0[sim_idx] = BP_RP0_cat[cat_idx]
 
-    ### STEP 4: back to absolute with the N-body distances (NaN rows stay NaN)
-    G = paf.M_from_m(mG, dist=distances)
+    ### STEP 4: back to absolute with the N-body distances (NaN rows stay NaN).
+    # intrinsic, so from the dereddened G
+    G = paf.M_from_m(mG0, dist=distances)
     G = np.asarray(getattr(G, 'value', G), dtype=np.float64)
 
-    ### STEP 5: Teff from the colour-Teff polynomial fit to the isochrone
-    # (used to be the nearest point on the track in the CMD, which is still
-    # computed below, but only for the 'iso_dist' diagnostic)
-    log_Teff = Teff_from_gaia_color_temp_relation(track, BP_RP, **teff_kwargs)
-    nearest = nearest_isochrone_point(G, BP_RP, track)
+    ### STEP 5: Teff from the colour-Teff polynomial fit to the isochrone, on the
+    # (dereddened, if dereddened) colour. (used to be the nearest point on the
+    # track in the CMD, which is still computed below, but only for the
+    # 'iso_dist' diagnostic)
+    log_Teff = Teff_from_gaia_color_temp_relation(track, BP_RP0, **teff_kwargs)
+    nearest = nearest_isochrone_point(G, BP_RP0, track)
 
     ### STEP 6: already in the original order. z via RTN-099 for DESI.
-    z = gaia_g_to_lsst_z(G, BP_RP)
+    z = gaia_g_to_lsst_z(G, BP_RP0)
     phot = {
         'G': G,
         'BP_RP': BP_RP,
@@ -784,6 +908,10 @@ def assign_photometry_from_catalog(gaia_iso, distances, catalog, track,
         'iso_dist': nearest['dist'],
         'catalog_index': catalog_index,
     }
+    if dereddened:
+        phot['mG0'] = mG0
+        phot['BP_RP0'] = BP_RP0
+        phot['A_G'] = mG - mG0
     return phot, matched
 
 

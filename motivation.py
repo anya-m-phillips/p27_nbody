@@ -229,7 +229,7 @@ tt_fig1 = Table.read(table_path+case_label(fig1_noise, fig1_include_binaries)+".
 vgsr_row = tt_fig1[(tt_fig1['sim']==orbit) & (tt_fig1['Rvir0']==fig1_rvir)]
 vgsr_sample = obs_coords_dict['v_gsr'][obsuse]
 
-def plot_vgsr_models(ax, v, row, xlim=(-5, 5), binw=0.25, kk=-1):
+def plot_vgsr_models(ax, v, row, xlim=(-5, 5), binw=0.25, kk=-1, legend_fontsize=15):
     '''histogram of v (normalized to the whole sample) with the gmm.py table row's
     thin / wide components (each weighted by its fraction) and the single gaussian.
     kk = -1: v_gsr is the last of gmm.py's keys (phi2, v_phi1, v_phi2, v_gsr)'''
@@ -254,18 +254,18 @@ def plot_vgsr_models(ax, v, row, xlim=(-5, 5), binw=0.25, kk=-1):
 
     cs = ["#E84856", "#F6D4BA"]
 
-    ax.plot(x, p_t, c=cs[0], ls='-', label=r'thin component', lw=3)#%(f_t, s_t))
-    ax.plot(x, p_c, c=cs[1], ls='-', label=r'wide component', lw=3)#%(f_c, s_c))
+    ax.plot(x, p_t, c=cs[0], ls='-', label=r'thin component', lw=5)#%(f_t, s_t))
+    ax.plot(x, p_c, c=cs[1], ls='-', label=r'wide component', lw=5)#%(f_c, s_c))
     # ax.plot(x, p_t+p_c, c='k', label='mixture')
-    ax.plot(x, norm.pdf(x, loc=m_1, scale=s_1), c='k', ls=':', lw=3, label=r'single component')
+    ax.plot(x, norm.pdf(x, loc=m_1, scale=s_1), c='k', ls=':', lw=5, label=r'single component')
     ax.set_xlabel(r'$\Delta v_{\rm gsr}$ [km/s]')
-    ax.legend(fontsize='15', loc='upper left')
+    ax.legend(fontsize=legend_fontsize, loc='upper left')
     ax.set_ylabel(r'$p(\Delta v_{\rm GSR})$')
     ax.set_yscale('log')
     ax.set_ylim(bottom=1e-3, top=5)
 
-fig, ax = plt.subplots()
-plot_vgsr_models(ax, vgsr_sample, vgsr_row)
+# fig, ax = plt.subplots()
+# plot_vgsr_models(ax, vgsr_sample, vgsr_row)
 # %%
 fit_keys = ['phi2','v_phi1','v_phi2','v_gsr'] #<-- gmm.py's keys; also the order of the M_*/S_* columns
 
@@ -353,18 +353,33 @@ cmap_fig1 = mcolors.ListedColormap(ccc[:n_orbits])
 # discrete norm: one color band per orbit, boundaries on the half-integers
 norm_fig1 = mcolors.BoundaryNorm(np.arange(n_orbits+1)-0.5, cmap_fig1.N)
 
+# layout, in inches: the thin component (top) and particle spray (bottom) stacked in a left column,
+#   then the all-stars panel and (optionally) the v_gsr histogram at full height. every panel is square,
+#   so the stacked panels are (H - stack_gap)/2 on a side and together span exactly the full height H.
+H = 8.0 # full-height panels
+stack_gap = 0.2 # vertical gap between the two stacked panels
+small = (H - stack_gap)/2 # side of each stacked panel
+col_gap = 0.4 # stacked column -> all-stars panel (no y tick labels on the all-stars panel)
+vgsr_gap = 2.0 # all-stars -> v_gsr panel, which has its own y tick labels + label
+fig_w = small + col_gap + H + ((vgsr_gap + H) if fig1_include_vgsr_panel else 0)
+fig = plt.figure(figsize=[fig_w, H])
+
+# font sizes. the big panels get everything bigger; the stacked panels get the big axis label size
+#   but keep the style's (small) tick labels.
+label_size = 32 # axis labels, every panel
+big_tick_size = 28 # tick labels, big panels only
+big_legend_size = 22
+big_title_size = 28 # the "All stars" text in the panel
+
+def add_axes_inches(left, bottom, width, height, **kwargs):
+    return fig.add_axes([left/fig_w, bottom/H, width/fig_w, height/H], **kwargs)
+
+ax_thin = add_axes_inches(0, small + stack_gap, small, small)
+ax_spray = add_axes_inches(0, 0, small, small, sharex=ax_thin, sharey=ax_thin)
+ax_all = add_axes_inches(small + col_gap, 0, H, H, sharex=ax_thin, sharey=ax_thin)
+axs = [ax_spray, ax_thin, ax_all]
 if fig1_include_vgsr_panel:
-    # an empty spacer column before the v_gsr panel, since it has its own y axis labels.
-    #   8 inches per panel keeps all four square.
-    spacer = 0.25
-    fig = plt.figure(figsize=[8*(4+spacer), 8])
-    gs = fig.add_gridspec(1, 5, width_ratios=[1, 1, 1, spacer, 1], wspace=0.05)
-    ax0 = fig.add_subplot(gs[0])
-    axs = [ax0] + [fig.add_subplot(gs[jj], sharex=ax0, sharey=ax0) for jj in [1, 2]]
-    ax_vgsr = fig.add_subplot(gs[4])
-else:
-    fig, axs = plt.subplots(1, 3, figsize=[24, 8], sharex=True, sharey=True)
-    plt.subplots_adjust(wspace=0.05)
+    ax_vgsr = add_axes_inches(small + col_gap + H + vgsr_gap, 0, H, H)
 
 
 for ax in axs:
@@ -387,27 +402,33 @@ for ax, sel, title in zip(axs[1:], panel_selections, panel_titles):
     ax.scatter(fig1_y[sel][order], fig1_z[sel][order],
                c=fig1_n_sim[sel][order], cmap=cmap_fig1, norm=norm_fig1,
                s=1, rasterized=True)
-    ax.text(0.05, 0.95, title, ha='left', va='top', transform=ax.transAxes)
+    ax.text(0.05, 0.95, title, ha='left', va='top', transform=ax.transAxes,
+            fontsize=big_title_size if ax is ax_all else None)
 
 for ax in axs:
-    ax.set_xlabel(r'$y~[\rm kpc]$')
     ax.set_aspect('equal')
 
 axs[0].set_xlim(-35, 35)
 axs[0].set_ylim(-35, 35)
-axs[0].set_ylabel(r'$z~[\rm kpc]$')
 
+# the stacked pair shares one x label (on the bottom panel) and one y label, centred on the gap between them
+ax_thin.tick_params(labelbottom=False)
+ax_spray.set_xlabel(r'$y~[\rm kpc]$', fontsize=label_size)
+ax_thin.set_ylabel(r'$z~[\rm kpc]$', fontsize=label_size)
+ax_thin.yaxis.set_label_coords(-0.9/small, -0.5*stack_gap/small) #<-- axes fraction: 0.95 in left of the column
+ax_all.set_xlabel(r'$y~[\rm kpc]$', fontsize=label_size)
+ax_all.tick_params(labelleft=False, labelsize=big_tick_size) #<-- same z range as the stacked panels, labelled there
 
-
-handles = [Line2D([], [], ls='', marker='o', markersize=8, color=ccc[ii], label=orbit_title_map[orbit])
+handles = [Line2D([], [], ls='', marker='o', markersize=11, color=ccc[ii], label=orbit_title_map[orbit])
            for ii, orbit in enumerate(orbits[reordered])]
-axs[2].legend(handles=handles, loc='lower right', fontsize=15)
+ax_all.legend(handles=handles, loc='lower right', fontsize=big_legend_size)
 
 if fig1_include_vgsr_panel:
-    for ax in axs[1:]:
-        ax.tick_params(labelleft=False) #<-- plt.subplots(sharey=True) does this itself; add_subplot doesn't
-    plot_vgsr_models(ax_vgsr, vgsr_sample, vgsr_row) #<-- GD-1 at fig1_rvir, from the cell above
+    plot_vgsr_models(ax_vgsr, vgsr_sample, vgsr_row, legend_fontsize=big_legend_size) #<-- GD-1 at fig1_rvir, from the cell above
     ax_vgsr.set_box_aspect(1)
+    ax_vgsr.xaxis.label.set_size(label_size)
+    ax_vgsr.yaxis.label.set_size(label_size)
+    ax_vgsr.tick_params(which='both', labelsize=big_tick_size)
 
 plt.savefig("plots/fig1_motiv_notrim_with_spray%s.pdf" % ("_vgsr" if fig1_include_vgsr_panel else ""),
             dpi=300, bbox_inches='tight')
