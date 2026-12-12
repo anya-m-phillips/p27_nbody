@@ -5,34 +5,30 @@
 #
 #   setup  imports, paths, gd1_color, functions shared by A and B (the multi-epoch likelihood, ...)
 #   A.  the analogous measurement to Nibauer+26: NUTS on mock GD-1 RV catalogs (160 stars, 35 with a second
-#       epoch), Nibauer+26's priors and independent-epoch likelihood (their Eq. 1).
+#       epoch), Nibauer+26's priors and independent-epoch likelihood (their Eq. 1). the NUTS fits themselves are
+#       run in nibauer26_measurement.py; this section builds its input catalogs and plots its output.
 #         A1  the mock catalogs (for_jake/)                                   toggle: rebuild_jake_catalogs
-#         A2  NUTS model + settings (no sampling)
-#         A3  NUTS over 50 random draws of the stars + repeats, rvir0 = 3 pc  toggle: rerun_nuts_draws (~9 min)
-#         A4  FIGURE: joint posteriors (sigma_binary, sigma_stream) of a few single draws -> the degeneracy
-#         A5  FIGURE: the resulting sigma_stream measurement, with an error bar, on the single-component
+#         A2  load the NUTS results (50 draws at rvir0 = 3 pc; every Via star repeated)
+#         A3  FIGURE: joint posteriors (sigma_binary, sigma_stream) of a few single draws -> the degeneracy
+#         A4  FIGURE: the resulting sigma_stream measurement, with an error bar, on the single-component
 #             (sigma_phi2, sigma_v_gsr) comparison figure
+#         A5  FIGURE: joint + marginal posterior with every Via star repeated (2 epochs)
 #   B.  Via-like observations, two epochs, stars flagged as RV variable (chi^2 test) removed
 #         B1  settings + functions
 #         B2  the f_repeat scan                                                toggle: run_scan (a few min)
 #         B3  FIGURE: sigma_v_gsr vs f_repeat, one panel per rvir0
+#         B4  noise resampling of the f_repeat = 1 measurement                 toggle: rerun_flag_resampling
+#         FIGURE: summary of dispersions (needs A2 and B1-B4)
 #   C.  the correlation between |phi2| and |v_gsr| offsets, coloured by wide-component membership
 #         C1  load one pickle + the gmm.py membership helpers
 #         C2  FIGURE: |phi2| vs |v_gsr|, CoM and with binary orbits
-#   D.  extras, NOT in the paper (kept so the readme's NUTS / scan results can be reproduced)
-#         D1  NUTS, one draw of the repeats, every rvir0 x survey x baseline   toggle: rerun_nuts_grid (~2.5 min)
-#         D2  NUTS draws summary vs rvir0
-#         D3  per-draw NUTS medians
-#         D4  pooled joint + marginal posterior (corner)
-#         D5  NUTS with every Via star repeated                               toggle: rerun_nuts_allrep (~1 min)
-#         D6  sigma_binary vs f_repeat (B's scan; only meaningful for sb_mode 'fit' / 'dv')
 #
 # every slow step has a toggle: False (the default) = just read what's saved in data/ (and raise if it isn't
 #   there); True = run it again and overwrite the saved files.
-# the setup cells always have to be run first; each section after that only needs its own earlier cells
-#   (D needs A2/A3, D6 needs B1).
-# (moved here on 11 Dec 2026 from single_component_comparisons_mockobs.py (A, B, D) and
-#  galactocentric_dispersions.py (C); see log.md.)
+# the setup cells always have to be run first; each section after that only needs its own earlier cells.
+# (moved here on 11 Dec 2026 from single_component_comparisons_mockobs.py (A, B) and
+#  galactocentric_dispersions.py (C); the NUTS runs moved on to nibauer26_measurement.py on 12 Dec 2026, and the
+#  extras that were section D were deleted; see log.md.)
 
 # %%
 #=====================================================================#
@@ -68,10 +64,10 @@ from gmm import (measurement_errors, binary_excess_array,
 datapath = '/n/netscratch/conroy_lab/Lab/amphillips/p27_data_dicts/' #<-- the pickles
 table_path = repo_path+"/data/gmm_tables/"
 plot_path = repo_path+"/plots/"
-nuts_samples_path = repo_path+"/data/nuts_samples/" #<-- raw NUTS samples, .npz (gitignored)
+nuts_samples_path = repo_path+"/data/nuts_samples/" #<-- raw NUTS samples from nibauer26_measurement.py, .npz (gitignored)
 jake_path = repo_path+"/for_jake/"                  #<-- the mock catalogs (A1)
 jake_truth_path = repo_path+"/data/for_jake_truth/" #<-- their per-star truth, not for sending
-resamp_dir = repo_path+"/data/noise_resampling/"    #<-- single-component widths over noise draws (A5)
+resamp_dir = repo_path+"/data/noise_resampling/"    #<-- single-component widths over noise draws (A4)
 
 rvirs = [0.75, 1.5, 3, 6] #<-- also the grid's rvir_index order (0-3)
 missing_epoch_err = 1e4   # km/s: the "error" on an epoch a star doesn't have, so it drops out of the likelihood
@@ -122,6 +118,8 @@ def fit_one_component(x, xe, sb=None):
 
 #---------------------------------------------------------------------#
 #   multi-epoch likelihood (derivation: memos/multiepoch_likelihood/)    #
+#   nibauer26_measurement.py has its own copy of multiepoch_nll_per_star #
+#   and epoch_arrays: change both together.                              #
 #---------------------------------------------------------------------#
 def multiepoch_nll_per_star(v, v_err, mu, sigma_stream, sigma_binary, shared_stream=True, xp=np):
     """
@@ -241,7 +239,7 @@ def load_present_day_binaries(dd, rvir, orbit='gd1', stellar_pop='hm', copies=ra
 #=====================================================================#
 #   A1. the mock GD-1 RV catalogs (the ones sent to Jake Nibauer)      #
 #=====================================================================#
-# the input to every NUTS fit in A and D: one catalog per rvir0 x survey, for_jake/rvir0<X>_<desi|via>.fits,
+# the input to every NUTS fit in nibauer26_measurement.py: one catalog per rvir0 x survey, for_jake/rvir0<X>_<desi|via>.fits,
 #   plus the per-star truth in data/for_jake_truth/<same>_truth.fits (not for sending). ~40 s to rebuild.
 #   rebuild_jake_catalogs = False: just check the files are there. True: rebuild them (seeded, so they come out
 #   identical unless something upstream changed). NB for_jake/ is what was sent to Jake.
@@ -375,252 +373,28 @@ else:
 
 # %%
 #=====================================================================#
-#   A2. NUTS: model, sample selection, settings (no sampling here)     #
+#   A2. load the NUTS results (made by nibauer26_measurement.py)       #
 #=====================================================================#
-# posteriors for the stream's v_gsr dispersion and a global sigma_binary from the A1 catalogs, sampled with
-#   numpyro's NUTS as Nibauer+26 do. no phi2 / stream width.
-# the sample: nuts_n_obs = 160 stars (Nibauer+26: 160 GD-1 stars), of which nuts_n_repeat = 35 random ones have
-#   a second epoch (Nibauer+26: 35). every star has vr_0; a repeat's second epoch is vr_1 (~1 yr later) or vr_2
-#   (~5 yr later), per nuts_baselines.
-# the likelihood: multiepoch_nll_per_star (with xp = jax.numpy), on the (N, 2) arrays from epoch_arrays, i.e.
-#   exactly the ML fits' likelihood. nuts_shared_stream = True is the shared stream term; False is the
-#   independent-epoch form of Nibauer+26's Eq. 1 (sigma_binary and sigma_stream degenerate, see the readme).
-# the priors: sigma_stream ~ HalfNormal(10 km/s), sigma_binary ~ HalfNormal(10 km/s) TRUNCATED at sb_cap, the
-#   repeats' epoch-to-epoch scatter: 'std' = std(dv)/sqrt 2 (dv = second epoch - vr_0; the per-epoch scatter a
-#   difference of two epochs implies, noise included, so an upper bound on the binary term), or 'max' =
-#   max |dv|/sqrt 2 (the largest single star's). mu ~ N(0, 10 km/s) (velocities are residuals about the track;
-#   Nibauer+26's zero-point prior).
-# the truth columns (from data/for_jake_truth/): S_true = std of the noiseless CoM v_gsr over the sample;
-#   sigma_binary_rms = rms of the true binary motion (v_true_k - v_com) over the sample at both epochs used.
-import jax
-import numpyro
-import numpyro.distributions as dist
-from numpyro.infer import MCMC, NUTS
-from numpyro.diagnostics import summary as numpyro_summary
-numpyro.enable_x64() #<-- missing epochs have err^2 = missing_epoch_err^2 = 1e8: float32 isn't enough
-jnp = jax.numpy
-
-nuts_n_obs = 160          # stars per fit (Nibauer+26: 160)
-nuts_n_repeat = 35        # of which this many (random) have a second epoch (Nibauer+26: 35)
-nuts_baselines = {'1yr': 1, '5yr': 2} #<-- name -> which of the catalog's epochs is the repeats' second one (D1)
-nuts_surveys = ['desi', 'via']        #<-- (D1)
-nuts_prior_scale = 10.    # km/s, half-normal scale on sigma_stream and sigma_binary (Nibauer+26)
-nuts_mu_prior_scale = 10. # km/s, N(0, .) on mu
-nuts_shared_stream = False # True: shared stream term; False: Nibauer+26's Eq. 1 (independent epochs)
-nuts_sb_cap = 'std'       # 'std': sigma_binary <= std(dv)/sqrt 2 over the repeats; 'max': <= max |dv|/sqrt 2
-nuts_seed = 7
-nuts_mcmc_kwargs = dict(num_warmup=1000, num_samples=2000, num_chains=4, chain_method='sequential',
-                        progress_bar=False)
-nuts_tag = "N%i_rep%i_%s_cap%s" % (nuts_n_obs, nuts_n_repeat, 'shared' if nuts_shared_stream else 'indep',
-                                   nuts_sb_cap)
-nuts_meta = {'STREAM': 'GD-1 (mock)', 'SOURCE': 'for_jake/ catalogs', 'PRIOR': nuts_prior_scale,
-             'MUPRIOR': nuts_mu_prior_scale, 'SBCAP': nuts_sb_cap,
-             'LIKELIHD': 'shared' if nuts_shared_stream else 'indep', 'SEED': nuts_seed,
-             'NWARMUP': nuts_mcmc_kwargs['num_warmup'], 'NSAMPLE': nuts_mcmc_kwargs['num_samples'],
-             'NCHAIN': nuts_mcmc_kwargs['num_chains']} #<-- header of every NUTS table
-
-def jake_nuts_pool(rvir, survey):
-    """
-    every star of the A1 catalog for (rvir, survey) with finite errors and velocities (the pool the 160 are
-    drawn from when nuts_draw_vary_stars). returns (cat, truth), rows in catalog order.
-    """
-    fname = "rvir0%g_%s" % (rvir, survey)
-    cat = Table.read(jake_path+fname+".fits")
-    truth = Table.read(jake_truth_path+fname+"_truth.fits")
-    if not np.array_equal(np.asarray(cat['phi1']), np.asarray(truth['phi1'])):
-        raise ValueError(fname+": catalog and truth rows don't line up")
-    v3 = np.column_stack([np.asarray(cat['vr_%i' % k]) for k in range(cat.meta['NEPOCH'])])
-    ok = np.isfinite(np.asarray(cat['vr_0_err'])) & np.all(np.isfinite(v3), axis=1)
-    return cat[ok], truth[ok]
-
-def jake_nuts_sample(rvir, survey, n_obs, n_repeat, rng):
-    """
-    the brightest n_obs stars (finite errors and velocities) of the A1 catalog for (rvir, survey), and a random
-    n_repeat of them flagged as repeats. returns (cat, truth, repeat), rows in catalog order.
-    """
-    fname = "rvir0%g_%s" % (rvir, survey)
-    cat = Table.read(jake_path+fname+".fits")
-    truth = Table.read(jake_truth_path+fname+"_truth.fits")
-    if not np.array_equal(np.asarray(cat['phi1']), np.asarray(truth['phi1'])):
-        raise ValueError(fname+": catalog and truth rows don't line up")
-    v3 = np.column_stack([np.asarray(cat['vr_%i' % k]) for k in range(cat.meta['NEPOCH'])])
-    ok = np.isfinite(np.asarray(cat['vr_0_err'])) & np.all(np.isfinite(v3), axis=1)
-    idx = np.flatnonzero(ok)
-    idx = np.sort(idx[np.argsort(np.asarray(truth['mG'])[idx])[:n_obs]])
-    repeat = np.zeros(len(idx), dtype=bool)
-    repeat[rng.choice(len(idx), size=n_repeat, replace=False)] = True
-    return cat[idx], truth[idx], repeat
-
-def sigma_binary_cap(v_epochs, repeat, how='std'):
-    """upper bound on sigma_binary from the repeats' dv = v_1 - v_0 (observed): std(dv)/sqrt 2 or max|dv|/sqrt 2."""
-    dv = v_epochs[repeat, 1] - v_epochs[repeat, 0]
-    if how == 'std':
-        return np.std(dv, ddof=1)/np.sqrt(2)
-    if how == 'max':
-        return np.max(np.abs(dv))/np.sqrt(2)
-    raise ValueError("how must be 'std' or 'max', got %r" % (how,))
-
-def nuts_model(v, v_err, sb_cap, shared_stream=True):
-    """numpyro model: Nibauer+26's half-normal priors, sigma_binary truncated at sb_cap; the multi-epoch likelihood."""
-    mu = numpyro.sample('mu', dist.Normal(0., nuts_mu_prior_scale))
-    sigma_stream = numpyro.sample('sigma_stream', dist.HalfNormal(nuts_prior_scale))
-    sigma_binary = numpyro.sample('sigma_binary', dist.TruncatedNormal(0., nuts_prior_scale, low=0., high=sb_cap))
-    numpyro.factor('lnL', -jnp.sum(multiepoch_nll_per_star(v, v_err, mu, sigma_stream, sigma_binary,
-                                                            shared_stream=shared_stream, xp=jnp)))
-
-def nuts_fit_row(cat, truth, repeat, k2, key_seed):
-    """one NUTS fit (nuts_model) with the repeats' second epoch = vr_<k2>. returns (row dict, samples dict)."""
-    rverr = np.asarray(cat['vr_0_err'])
-    is_bin = np.asarray(truth['is_binary'])
-    v_com = np.asarray(truth['v_com'])
-    v_epochs = np.column_stack([np.asarray(cat['vr_0']), np.asarray(cat['vr_%i' % k2])])
-    v, v_err = epoch_arrays(v_epochs, rverr, repeat)
-    sb_cap = sigma_binary_cap(v_epochs, repeat, nuts_sb_cap)
-    mcmc = MCMC(NUTS(nuts_model), **nuts_mcmc_kwargs)
-    mcmc.run(jax.random.PRNGKey(key_seed), #<-- FITS columns are big-endian (>f8), which jax refuses
-             v=jnp.asarray(v.astype(np.float64)), v_err=jnp.asarray(v_err.astype(np.float64)), sb_cap=sb_cap,
-             shared_stream=nuts_shared_stream)
-    s = {key: np.asarray(val) for key, val in mcmc.get_samples().items()}
-    diag = numpyro_summary(mcmc.get_samples(group_by_chain=True))
-    v_true2 = np.column_stack([np.asarray(truth['v_true_0']), np.asarray(truth['v_true_%i' % k2])])
-    row = {'epoch2': k2, 'dt_mean_yr': cat.meta['T%iMEAN' % k2], 'dt_sd_yr': cat.meta['T%iSD' % k2],
-           'N_obs': len(cat), 'N_repeat': int(repeat.sum()), 'n_bin': int(is_bin.sum()),
-           'n_bin_repeat': int((is_bin & repeat).sum()), 'sb_cap': sb_cap,
-           'S_true': np.std(v_com), 'sigma_binary_rms': np.sqrt(np.mean((v_true2 - v_com[:, None])**2))}
-    for p in ['sigma_stream', 'sigma_binary', 'mu']:
-        p16, p50, p84 = np.percentile(s[p], [16, 50, 84])
-        row.update({p: p50, p+'_p16': p16, p+'_p84': p84, p+'_err': 0.5*(p84 - p16),
-                    p+'_mean': np.mean(s[p]), p+'_std': np.std(s[p])})
-    row['rhat_max'] = max(float(np.max(d['r_hat'])) for d in diag.values())
-    row['n_divergent'] = int(np.sum(mcmc.get_extra_fields()['diverging']))
-    return row, s
-
-# %%
-#=====================================================================#
-#   A3. NUTS over random draws of the 160 stars and the 35 repeats      #
-#=====================================================================#
-# one Nibauer+26-like measurement is one draw: 160 stars, 35 of them with a second epoch. which binaries land
-#   among the 35 repeats moves the posterior by more than its width, so: the same NUTS fit for nuts_n_draws
-#   random draws, per rvir0 in nuts_draw_rvirs, for nuts_draw_surveys x nuts_draw_baselines.
-# nuts_draw_vary_stars = True (the paper): each draw picks its 160 stars at random (uniformly, without
-#   replacement) from the FULL catalog of the survey (jake_nuts_pool: every star with finite errors; desi 679,
-#   the Jarvis-error stars; via 1577 of the 1578), then 35 of those 160 at random as the repeats.
-# nuts_draw_vary_stars = False: every draw has the same 160 BRIGHTEST stars and only the 35 repeats change; draw
-#   0 is then D1's choice of repeats.
-# draw d uses jax key nuts_seed + d.
-# pooled = all draws' posterior samples concatenated with equal weight, i.e. the posterior marginalized over the
-#   draws.
-# rerun_nuts_draws = False: read the saved tables + samples. True: run it again (~9 min for 50 draws) and
-#   overwrite them.
-# outputs: data/gmm_tables/jake_nuts_<nuts_draw_tag>.fits (one row per survey x rvir0 x baseline x draw),
-#   ..._pooled.fits (one row per survey x rvir0 x baseline), nuts_draw_tag = <nuts_tag>_ndraw<n>[_varystars];
-#   the raw samples data/nuts_samples/jake_nuts_<nuts_draw_tag>_<survey>_rvir<X>_<baseline>.npz ((n_draws,
-#   n_samples) per parameter, plus per-draw truths / counts; gitignored).
-rerun_nuts_draws = False #<-- True: rerun NUTS for every draw (~9 min) and overwrite the tables + .npz
-
-nuts_n_draws = 50
-nuts_draw_rvirs = [3] #<-- rvir0 = 3 pc only: its one-component width best matches the GD-1 thin stream
-nuts_draw_surveys = ['desi']
-nuts_draw_baselines = {'5yr': 2}
-nuts_draw_vary_stars = True #<-- True: redraw the 160 stars too, from the full catalog; False: always the 160 brightest
-nuts_draw_tag = nuts_tag + "_ndraw%i" % nuts_n_draws + ("_varystars" if nuts_draw_vary_stars else "")
-
-# the one (survey, rvir0, baseline) the A4 / A5 / D3 / D4 figures show
+# the fits are run in nibauer26_measurement.py (its sections 3 and 4); rerun them there. the names below have to
+#   match that script's settings (nuts_draw_tag, nuts_allrep_name): 160 stars, 35 repeats, independent epochs
+#   (Nibauer+26's Eq. 1), sigma_binary capped at std(dv)/sqrt 2.
+#   - the draws run: 50 random draws of the 160 stars (from the full DESI catalog) and their 35 repeats, rvir0 =
+#     3 pc, ~5 yr baseline. focus_* = the (survey, rvir0, baseline) of its samples (samp) that A3, A4 and the
+#     summary figure show.
+#   - every star repeated: the whole Via catalog at rvir0 = 3 pc, every star with a ~5 yr second epoch (A5).
+nuts_draw_tag = "N160_rep35_indep_capstd_ndraw50_varystars" #<-- nibauer26_measurement.py's nuts_draw_tag
 focus_survey, focus_rvir, focus_baseline = 'desi', 3, '5yr'
-assert (focus_survey in nuts_draw_surveys) and (focus_rvir in nuts_draw_rvirs) and (focus_baseline in nuts_draw_baselines)
+nuts_allrep_name = "jake_nuts_allrepeat_indep_capstd_via_rvir3_5yr" #<-- nibauer26_measurement.py's nuts_allrep_name
 
-nuts_draw_file = table_path+"jake_nuts_"+nuts_draw_tag+".fits"
 nuts_pooled_file = table_path+"jake_nuts_"+nuts_draw_tag+"_pooled.fits"
-def nuts_draw_samples_file(survey, rvir, baseline):
-    return nuts_samples_path+"jake_nuts_%s_%s_rvir%g_%s.npz" % (nuts_draw_tag, survey, rvir, baseline)
-samp_file = nuts_draw_samples_file(focus_survey, focus_rvir, focus_baseline)
+samp_file = nuts_samples_path+"jake_nuts_%s_%s_rvir%g_%s.npz" % (nuts_draw_tag, focus_survey, focus_rvir, focus_baseline)
+allrep_file = nuts_samples_path+nuts_allrep_name+".npz"
+for f in (nuts_pooled_file, samp_file, allrep_file):
+    if not os.path.exists(f):
+        raise FileNotFoundError("%s not found: run nibauer26_measurement.py" % f)
 
-if rerun_nuts_draws:
-    nuts_draw_rows, nuts_pooled_rows = [], []
-    for i_r, rvir in enumerate(rvirs):
-        if rvir not in nuts_draw_rvirs:
-            continue
-        for survey_n in nuts_draw_surveys:
-            rng_nuts = np.random.default_rng(seed=[nuts_seed, i_r]) #<-- as in D1: draw 0 = its repeats
-            # draws = list of (cat, truth, repeat), one per draw
-            if nuts_draw_vary_stars:
-                cat_pool, truth_pool = jake_nuts_pool(rvir, survey_n)
-                if len(cat_pool) < nuts_n_obs:
-                    raise ValueError("pool of %i stars < nuts_n_obs = %i" % (len(cat_pool), nuts_n_obs))
-                S_true_pool = np.std(np.asarray(truth_pool['v_com']))
-                draws = []
-                for _ in range(nuts_n_draws):
-                    sel = np.sort(rng_nuts.choice(len(cat_pool), size=nuts_n_obs, replace=False))
-                    r = np.zeros(nuts_n_obs, dtype=bool)
-                    r[rng_nuts.choice(nuts_n_obs, size=nuts_n_repeat, replace=False)] = True
-                    draws.append((cat_pool[sel], truth_pool[sel], r))
-            else:
-                cat, truth, repeat0 = jake_nuts_sample(rvir, survey_n, nuts_n_obs, nuts_n_repeat, rng_nuts)
-                S_true_pool = np.std(np.asarray(truth['v_com']))
-                draws = [(cat, truth, repeat0)]
-                for _ in range(nuts_n_draws - 1):
-                    r = np.zeros(len(cat), dtype=bool)
-                    r[rng_nuts.choice(len(cat), size=nuts_n_repeat, replace=False)] = True
-                    draws.append((cat, truth, r))
-            for bl, k2 in nuts_draw_baselines.items():
-                draw_samples = []
-                for i_d, (cat, truth, repeat) in enumerate(draws):
-                    row, s = nuts_fit_row(cat, truth, repeat, k2, nuts_seed + i_d)
-                    row = {'survey': survey_n, 'Rvir0': rvir, 'baseline': bl, 'draw': i_d, **row}
-                    nuts_draw_rows.append(row)
-                    draw_samples.append(s)
-                    print("%-4s rvir0 %4g %s draw %i: sigma_stream %.2f [%.2f, %.2f] (true %.2f) | sigma_binary %.2f"
-                          " [%.2f, %.2f] (cap %.2f, true rms %.2f) | %2i binaries in repeats | r_hat %.3f, %i div"
-                          % (survey_n, rvir, bl, i_d, row['sigma_stream'], row['sigma_stream_p16'],
-                             row['sigma_stream_p84'], row['S_true'], row['sigma_binary'], row['sigma_binary_p16'],
-                             row['sigma_binary_p84'], row['sb_cap'], row['sigma_binary_rms'], row['n_bin_repeat'],
-                             row['rhat_max'], row['n_divergent']))
-                # pooled over draws, and the spread of the per-draw medians
-                rows_d = nuts_draw_rows[-nuts_n_draws:]
-                # S_true, sigma_binary_rms: median over draws (constant over draws unless the stars vary);
-                #   S_true_pool: the noiseless CoM dispersion of the whole pool (= S_true if the stars don't vary)
-                prow = {'survey': survey_n, 'Rvir0': rvir, 'baseline': bl, 'epoch2': k2, 'n_draws': nuts_n_draws,
-                        'vary_stars': nuts_draw_vary_stars,
-                        'N_pool': len(cat_pool) if nuts_draw_vary_stars else len(cat),
-                        'N_obs': len(cat), 'N_repeat': nuts_n_repeat,
-                        'n_bin_min': min(r['n_bin'] for r in rows_d), 'n_bin_max': max(r['n_bin'] for r in rows_d),
-                        'n_bin_repeat_min': min(r['n_bin_repeat'] for r in rows_d),
-                        'n_bin_repeat_max': max(r['n_bin_repeat'] for r in rows_d),
-                        'S_true': np.median([r['S_true'] for r in rows_d]), 'S_true_pool': S_true_pool,
-                        'sigma_binary_rms': np.median([r['sigma_binary_rms'] for r in rows_d])}
-                for p in ['sigma_stream', 'sigma_binary', 'mu']:
-                    pooled = np.concatenate([s[p] for s in draw_samples])
-                    p16, p50, p84 = np.percentile(pooled, [16, 50, 84])
-                    m16, m50, m84 = np.percentile([r[p] for r in rows_d], [16, 50, 84])
-                    prow.update({p: p50, p+'_p16': p16, p+'_p84': p84, p+'_err': 0.5*(p84 - p16),
-                                 p+'_draw_med': m50, p+'_draw_p16': m16, p+'_draw_p84': m84})
-                prow['rhat_max'] = max(r['rhat_max'] for r in rows_d)
-                prow['n_divergent'] = sum(r['n_divergent'] for r in rows_d)
-                nuts_pooled_rows.append(prow)
-                # the raw posterior samples, (n_draws, n_samples) per parameter (float32), plus per-draw truths/counts.
-                os.makedirs(nuts_samples_path, exist_ok=True)
-                np.savez_compressed(nuts_draw_samples_file(survey_n, rvir, bl),
-                                    **{p: np.stack([s[p] for s in draw_samples]).astype(np.float32)
-                                       for p in ['sigma_stream', 'sigma_binary', 'mu']},
-                                    **{c: np.array([r[c] for r in rows_d])
-                                       for c in ['S_true', 'sigma_binary_rms', 'sb_cap', 'n_bin', 'n_bin_repeat']})
-                print("  POOLED: sigma_stream %.2f [%.2f, %.2f] | sigma_binary %.2f [%.2f, %.2f]"
-                      % (prow['sigma_stream'], prow['sigma_stream_p16'], prow['sigma_stream_p84'],
-                         prow['sigma_binary'], prow['sigma_binary_p16'], prow['sigma_binary_p84']))
-
-    for rows_, file_ in [(nuts_draw_rows, nuts_draw_file), (nuts_pooled_rows, nuts_pooled_file)]:
-        t_ = Table(rows=rows_)
-        t_.meta.update({**nuts_meta, 'NOBS': nuts_n_obs, 'NREPEAT': nuts_n_repeat, 'NDRAWS': nuts_n_draws})
-        t_.write(file_, overwrite=True)
-        print("wrote", file_)
-else:
-    for f in (nuts_draw_file, nuts_pooled_file, samp_file):
-        if not os.path.exists(f):
-            raise FileNotFoundError("%s not found: set rerun_nuts_draws = True" % f)
-
-nuts_draw_table = Table.read(nuts_draw_file, format='fits')
 nuts_pooled_table = Table.read(nuts_pooled_file, format='fits')
-samp = np.load(samp_file) #<-- the focus survey / rvir0 / baseline's raw samples, for the figures
+samp = np.load(samp_file) #<-- the focus survey / rvir0 / baseline's raw samples, (n_draws, n_samples) per parameter
 prow_ = nuts_pooled_table[(nuts_pooled_table['survey'] == focus_survey) & np.isclose(nuts_pooled_table['Rvir0'], focus_rvir)
                           & (nuts_pooled_table['baseline'] == focus_baseline)][0]
 print("%s rvir0 %g %s, pooled over %i draws: sigma_stream %.2f [%.2f, %.2f] (truth %.2f) | sigma_binary %.2f [%.2f, %.2f]"
@@ -631,10 +405,10 @@ print("%s rvir0 %g %s, pooled over %i draws: sigma_stream %.2f [%.2f, %.2f] (tru
 
 # %%
 #=====================================================================#
-#   A4. FIGURE: joint posteriors of single draws -> the degeneracy     #
+#   A3. FIGURE: joint posteriors of single draws -> the degeneracy     #
 #=====================================================================#
 # the joint posterior (sigma_binary, sigma_stream) of single NUTS fits, i.e. what one Nibauer+26-like measurement
-#   gives, one set of contours per draw. no new sampling: each draw in the A3 .npz is its own fit.
+#   gives, one set of contours per draw. no new sampling: each draw in the A2 .npz is its own fit.
 # plot_draws: a list of draw indices (0 .. n_draws-1); an entry may also be 'median' = the draw whose median total
 #   width sqrt(sigma_stream^2 + sigma_binary^2) is the median over draws (a typical draw; totals range ~1-6 km/s).
 # each draw's 68% (thick) and 95% (thin) highest-density regions, filled at alpha 0.5 (so the 68% one, stacked on
@@ -696,7 +470,7 @@ ax_j.legend(handles=handles, loc='upper right', fontsize=15, frameon=False)
 
 # %%
 #=====================================================================#
-#   A5. FIGURE: the Nibauer+26-like sigma_stream, with an error bar     #
+#   A4. FIGURE: the Nibauer+26-like sigma_stream, with an error bar     #
 #=====================================================================#
 # the single-component comparison figure (plots/jarvis_comparison_single_component.pdf, made in
 #   single_component_comparisons_mockobs.py) with the NUTS measurement added:
@@ -704,7 +478,7 @@ ax_j.legend(handles=handles, loc='upper right', fontsize=15, frameon=False)
 #   - circles: single-component (sigma_phi2, sigma_v_gsr) of the cmp_survey-observed GD-1 sample, median over the
 #     50 noise draws of data/noise_resampling/ (5-95% bars); open = with binary orbits, filled = binary CMs
 #     (show_CoM). marker size = rvir0.
-#   - diamond: the Nibauer+26 method at rvir0 = focus_rvir (A3): the median of the pooled NUTS samples (all draws,
+#   - diamond: the Nibauer+26 method at rvir0 = focus_rvir (A2): the median of the pooled NUTS samples (all draws,
 #     equal weight), error bar = the nib_err_q percentiles of the same samples. the NUTS fit has no stream width,
 #     so x = the binary-CM single-component sigma_phi2 at that rvir0.
 #   - (show_flag_series) the Via "rejecting variables" series from section B (flag_table, at f_repeat =
@@ -810,7 +584,7 @@ if show_flag_series:
     ax.scatter(t_rep['S_phi2'], t_rep['S_vgsr'], marker='o', s=size_from_rvir(t_rep['Rvir0']),
                color=gd1_color, edgecolor='k', lw=1.5, zorder=4)
 
-# the Nibauer+26 method (A3), one rvir0
+# the Nibauer+26 method (A2), one rvir0
 ax.errorbar([nib_x], [nib_y], yerr=[[nib_y - nib_lo], [nib_hi - nib_y]],
             fmt='none', ecolor=gd1_color, elinewidth=1.5, capsize=3, zorder=3)
 ax.scatter([nib_x], [nib_y], marker='D', s=0.8*size_from_rvir(focus_rvir),
@@ -854,7 +628,79 @@ ax.annotate('GD-1 thin stream\nfrom Jarvis+26',
             ha='center', va='top', fontsize=13, zorder=7,
             arrowprops=dict(arrowstyle='->', color='0.7', lw=1, shrinkA=2, shrinkB=0))
 
-plt.savefig(plot_path+"jarvis_comparison_single_component_nibauer.pdf", dpi=300, bbox_inches='tight')
+# plt.savefig(plot_path+"jarvis_comparison_single_component_nibauer.pdf", dpi=300, bbox_inches='tight')
+
+# %%
+#=====================================================================#
+#   A5. FIGURE: every Via star repeated, joint + marginal posterior    #
+#=====================================================================#
+# the fit of nibauer26_measurement.py's section 4 (allrep_file, A2): the same NUTS fit as the draws, but on every
+#   star of the Via catalog at rvir0 = 3 pc (1577), ALL of them with a ~5 yr second epoch. one fit.
+# main panel: 2D histogram of the samples, its 68% and 95% highest-density regions (on the histogram smoothed by
+#   contour_smooth bins, from A3), 1:1 dotted; side panels: the marginals, median (solid) and 16-84% (dotted).
+# show_truth_allrep: the truths (black dashed: noiseless CoM dispersion, rms true binary motion) and the true total
+#   width (grey dashed arc). output (commented out): plots/gd1_<nuts_allrep_name>_joint.pdf
+show_truth_allrep = False
+
+samp_ar = np.load(allrep_file)
+ss1, sb1 = samp_ar['sigma_stream'][0], samp_ar['sigma_binary'][0]
+S_true1, sb_rms1, sb_cap1 = samp_ar['S_true'][0], samp_ar['sigma_binary_rms'][0], samp_ar['sb_cap'][0]
+allrep_table = Table.read(table_path+nuts_allrep_name+".fits", format='fits') #<-- for the survey / rvir0 / baseline
+allrep_survey, allrep_rvir, allrep_baseline = allrep_table['survey'][0], allrep_table['Rvir0'][0], allrep_table['baseline'][0]
+
+lim_1 = 1.05*max(np.percentile(np.concatenate([ss1, sb1]), 99.5), np.hypot(S_true1, sb_rms1) if show_truth_allrep else 0)
+edges1 = np.linspace(0, lim_1, n_bins_joint + 1)
+centers1 = 0.5*(edges1[1:] + edges1[:-1])
+
+fig = plt.figure(figsize=(9, 9))
+gs = fig.add_gridspec(2, 2, width_ratios=[4, 1], height_ratios=[1, 4], wspace=0.04, hspace=0.04)
+ax_j = fig.add_subplot(gs[1, 0])
+ax_x = fig.add_subplot(gs[0, 0], sharex=ax_j)
+ax_y = fig.add_subplot(gs[1, 1], sharey=ax_j)
+
+H1, _, _ = np.histogram2d(sb1, ss1, bins=[edges1, edges1])
+ax_j.pcolormesh(edges1, edges1, H1.T, cmap='Greys', shading='flat', rasterized=True, zorder=0)
+H1s = gaussian_filter(H1, contour_smooth)
+l95, l68 = hpd_levels(H1s, [0.95, 0.68])
+for lev, a in [(l95, 0.15), (l68, 0.25)]:
+    ax_j.contourf(centers1, centers1, H1s.T, levels=[lev, 1.01*H1s.max()], colors=[gd1_color], alpha=a, zorder=1)
+ax_j.contour(centers1, centers1, H1s.T, levels=[l95, l68], colors=[gd1_color], linewidths=[1.5, 2.5], zorder=3)
+ax_j.plot([0, lim_1], [0, lim_1], color='k', ls=':', lw=1, zorder=1)
+if show_truth_allrep:
+    th = np.linspace(0, np.pi/2, 200)
+    ax_j.plot(np.hypot(S_true1, sb_rms1)*np.cos(th), np.hypot(S_true1, sb_rms1)*np.sin(th), color='0.4', ls='--',
+              lw=1, zorder=4)
+    ax_j.axhline(S_true1, color='k', ls='--', lw=1.2, zorder=4)
+    ax_j.axvline(sb_rms1, color='k', ls='--', lw=1.2, zorder=4)
+ax_j.set_xlim(0, lim_1)
+ax_j.set_ylim(0, lim_1)
+ax_j.set_xlabel(r'$\sigma_{\rm binary}$ [km/s]')
+ax_j.set_ylabel(r'$\sigma_{v_r,\,\rm stream}$ [km/s]')
+
+for ax_m, d1, truth_val, orient in [(ax_x, sb1, sb_rms1, 'vertical'), (ax_y, ss1, S_true1, 'horizontal')]:
+    ax_m.hist(d1, bins=edges1, density=True, orientation=orient, color=gd1_color, alpha=0.35, lw=0)
+    ax_m.hist(d1, bins=edges1, density=True, orientation=orient, histtype='step', color=gd1_color, lw=2)
+    p16, p50, p84 = np.percentile(d1, [16, 50, 84])
+    line = ax_m.axvline if orient == 'vertical' else ax_m.axhline
+    line(p50, color=gd1_color, ls='-', lw=1.5)
+    for q in (p16, p84):
+        line(q, color=gd1_color, ls=':', lw=1.5)
+    if show_truth_allrep:
+        line(truth_val, color='k', ls='--', lw=1.2)
+ax_x.set_ylim(bottom=0)
+ax_y.set_xlim(left=0)
+ax_x.tick_params(labelbottom=False, labelleft=False)
+ax_y.tick_params(labelleft=False, labelbottom=False)
+ss16, ss50, ss84 = np.percentile(ss1, [16, 50, 84])
+sb16, sb50, sb84 = np.percentile(sb1, [16, 50, 84])
+ax_x.set_title('%s-like, $r_{\\rm vir,0}$ = %g pc, %s, all %i stars repeated (%i binaries)\n'
+               % ({'desi': 'DESI', 'via': 'Via'}[allrep_survey], allrep_rvir,
+                  allrep_baseline.replace('yr', ' yr'), samp_ar['N_obs'][0], samp_ar['n_bin'][0])
+               + r'$\sigma_{\rm stream} = %.2f^{+%.2f}_{-%.2f}$, $\sigma_{\rm binary} = %.2f^{+%.2f}_{-%.2f}$ km/s'
+               % (ss50, ss84 - ss50, ss50 - ss16, sb50, sb84 - sb50, sb50 - sb16), fontsize=13)
+ax_c = fig.add_subplot(gs[0, 1])
+ax_c.axis('off')
+# plt.savefig(plot_path+"gd1_%s_joint.pdf" % nuts_allrep_name, dpi=300, bbox_inches='tight')
 
 # %%
 #=====================================================================#
@@ -1176,7 +1022,7 @@ if run_scan:
         print("  rms binary motion per epoch %.2f km/s; epoch-to-epoch part %.2f km/s" % (sb_rms, sb_rms_diff))
         print("  old way, epoch 0, sigma_binary = true rms at epoch 0 (%.2f): sigma_v_gsr %.2f" % (sb_oracle, sig_oracle[i_vgsr]))
         print("  sb_mode = %r (%s)" % (sb_mode, scan_tag))
-        print("  %8s %8s %8s | %-22s | %-22s%s" % ('f_repeat', 'N_repeat', 'n_bin', 'sigma_v_gsr (stream)',
+        print("  %8s %8s %8s | %-22s | %-22s%s" % ('f_repeat', 'N_repeat', 'n_bin', 'sigma_v_gsr',
               {'fit': 'sigma_binary (fit)', 'dv': 'sigma_binary (from dv)'}.get(sb_mode, '(no sigma_binary)'),
               {'fit': ' | %-22s' % 'sigma_stream (sb = 0)',
                'flag': ' | flagged: all / binaries / singles, N fit'}.get(sb_mode, '')))
@@ -1303,49 +1149,49 @@ t_scan = Table.read(table_path+scan_name+".fits", format='fits')
 #=====================================================================#
 #   B3. FIGURE: sigma_v_gsr vs f_repeat, one panel per rvir0            #
 #=====================================================================#
-# for the table of the current B1 settings. solid + band = the sb_mode measurement (median, 16-84% over draws);
-#   'fit' also: dashed = the same fit with sigma_binary = 0. horizontal lines = truth (noiseless CoM), scan_survey
-#   one epoch with binary motion, scan_survey at CoM v, the old way with the true rms sigma_binary.
-# output (commented out): plots/gd1_<scan_survey>_nominal_multiepoch_scan_<scan_tag><dt_tag>.pdf
-mode_label = {'fit_shared': '2 epochs, $\\sigma_{\\rm binary}$ free',
-              'fit_indep': '2 epochs (independent), $\\sigma_{\\rm binary}$ free',
-              'dv_deconvolved': '1 epoch + $\\sigma_{\\rm binary}$ from repeats',
-              'dv_raw': '1 epoch + raw std($\\Delta v$) as $\\sigma_{\\rm binary}$',
-              'dvcom_deconvolved': '1 epoch + $\\sigma_{\\rm binary}$ from repeats (vs CoM)',
-              'dvcom_raw': '1 epoch + raw std($v - v_{\\rm CoM}$) as $\\sigma_{\\rm binary}$',
-              'dvcom_noiseless': '1 epoch + noiseless std($v - v_{\\rm CoM}$) as $\\sigma_{\\rm binary}$',
-              'avg': 'repeats: 2-epoch mean, no $\\sigma_{\\rm binary}$',
-              'flag_avg': 'RV-variable repeats removed (rest: 2-epoch mean)',
-              'flag_ep0': 'RV-variable repeats removed (rest: epoch 0)'}[scan_tag]
+# # for the table of the current B1 settings. solid + band = the sb_mode measurement (median, 16-84% over draws);
+# #   'fit' also: dashed = the same fit with sigma_binary = 0. horizontal lines = truth (noiseless CoM), scan_survey
+# #   one epoch with binary motion, scan_survey at CoM v, the old way with the true rms sigma_binary.
+# # output (commented out): plots/gd1_<scan_survey>_nominal_multiepoch_scan_<scan_tag><dt_tag>.pdf
+# mode_label = {'fit_shared': '2 epochs, $\\sigma_{\\rm binary}$ free',
+#               'fit_indep': '2 epochs (independent), $\\sigma_{\\rm binary}$ free',
+#               'dv_deconvolved': '1 epoch + $\\sigma_{\\rm binary}$ from repeats',
+#               'dv_raw': '1 epoch + raw std($\\Delta v$) as $\\sigma_{\\rm binary}$',
+#               'dvcom_deconvolved': '1 epoch + $\\sigma_{\\rm binary}$ from repeats (vs CoM)',
+#               'dvcom_raw': '1 epoch + raw std($v - v_{\\rm CoM}$) as $\\sigma_{\\rm binary}$',
+#               'dvcom_noiseless': '1 epoch + noiseless std($v - v_{\\rm CoM}$) as $\\sigma_{\\rm binary}$',
+#               'avg': 'repeats: 2-epoch mean, no $\\sigma_{\\rm binary}$',
+#               'flag_avg': 'RV-variable repeats removed (rest: 2-epoch mean)',
+#               'flag_ep0': 'RV-variable repeats removed (rest: epoch 0)'}[scan_tag]
 
-fig, axs = plt.subplots(2, 2, figsize=(14, 14), sharex=True)
-for ax, rvir in zip(axs.flat, rvirs):
-    t = t_scan[t_scan['Rvir0']==rvir]
-    t = t[np.argsort(t['f_repeat'])]
-    ax.fill_between(t['f_repeat'], t['S_vgsr_p16'], t['S_vgsr_p84'], color='C0', alpha=0.25, lw=0)
-    ax.plot(t['f_repeat'], t['S_vgsr'], marker='o', color='C0', label=mode_label)
-    ymax = t['S_none'][0][i_vgsr]
-    if 'S_vgsr_nosb' in t.colnames:
-        ax.plot(t['f_repeat'], t['S_vgsr_nosb'], marker='s', color='C1', ls='--', label='2 epochs, $\\sigma_{\\rm binary}$ = 0')
-        ymax = max(ymax, t['S_vgsr_nosb'].max())
-    ax.axhline(t['S_vgsr_sboracle'][0], color='C2', lw=1, ls=':', label='1 epoch + true rms $\\sigma_{\\rm binary}$')
-    ax.axhline(t['S_true'][0][i_vgsr], color='k', lw=1.5, label='truth (noiseless CoM)')
-    ax.axhline(t['S_all'][0][i_vgsr], color='k', lw=1, ls=':',
-               label='%s, CoM (%s)' % (scan_survey_label, '2 epochs' if t_scan.meta['SBMODE'] == 'fit' else 'epoch 0'))
-    ax.axhline(t['S_none'][0][i_vgsr], color='0.5', lw=1, ls='-.', label='%s, 1 epoch, binaries in' % scan_survey_label)
-    ax.set_title("$r_{\\rm vir,0}$ = %.2f pc ($N$ = %i)" % (rvir, t['N_obs'][0]), fontsize=18)
-    ax.set_ylim(0, 1.35*ymax) #<-- headroom for the legend
-for ax in axs[-1]:
-    ax.set_xlabel("$f_{\\rm repeat}$")
-for ax in axs[:, 0]:
-    ax.set_ylabel("single-component $\\sigma_{v_{\\rm gsr}}$ [km/s]")
-axs[0, 0].legend(fontsize=12, loc='upper right')
-# fig.savefig(plot_path+"gd1_%s_nominal_multiepoch_scan_%s%s.pdf" % (scan_survey, scan_tag, dt_tag))
+# fig, axs = plt.subplots(2, 2, figsize=(14, 14), sharex=True)
+# for ax, rvir in zip(axs.flat, rvirs):
+#     t = t_scan[t_scan['Rvir0']==rvir]
+#     t = t[np.argsort(t['f_repeat'])]
+#     ax.fill_between(t['f_repeat'], t['S_vgsr_p16'], t['S_vgsr_p84'], color='C0', alpha=0.25, lw=0)
+#     ax.plot(t['f_repeat'], t['S_vgsr'], marker='o', color='C0', label=mode_label)
+#     ymax = t['S_none'][0][i_vgsr]
+#     if 'S_vgsr_nosb' in t.colnames:
+#         ax.plot(t['f_repeat'], t['S_vgsr_nosb'], marker='s', color='C1', ls='--', label='2 epochs, $\\sigma_{\\rm binary}$ = 0')
+#         ymax = max(ymax, t['S_vgsr_nosb'].max())
+#     ax.axhline(t['S_vgsr_sboracle'][0], color='C2', lw=1, ls=':', label='1 epoch + true rms $\\sigma_{\\rm binary}$')
+#     ax.axhline(t['S_true'][0][i_vgsr], color='k', lw=1.5, label='truth (noiseless CoM)')
+#     ax.axhline(t['S_all'][0][i_vgsr], color='k', lw=1, ls=':',
+#                label='%s, CoM (%s)' % (scan_survey_label, '2 epochs' if t_scan.meta['SBMODE'] == 'fit' else 'epoch 0'))
+#     ax.axhline(t['S_none'][0][i_vgsr], color='0.5', lw=1, ls='-.', label='%s, 1 epoch, binaries in' % scan_survey_label)
+#     ax.set_title("$r_{\\rm vir,0}$ = %.2f pc ($N$ = %i)" % (rvir, t['N_obs'][0]), fontsize=18)
+#     ax.set_ylim(0, 1.35*ymax) #<-- headroom for the legend
+# for ax in axs[-1]:
+#     ax.set_xlabel("$f_{\\rm repeat}$")
+# for ax in axs[:, 0]:
+#     ax.set_ylabel("single-component $\\sigma_{v_{\\rm gsr}}$ [km/s]")
+# axs[0, 0].legend(fontsize=12, loc='upper right')
+# # fig.savefig(plot_path+"gd1_%s_nominal_multiepoch_scan_%s%s.pdf" % (scan_survey, scan_tag, dt_tag))
 
 # %%
-#=====================================================================#
+#=====================================================================================#
 #   B4. NOISE RESAMPLING of the f_repeat = 1 "rejecting RV variables" measurement
-#=====================================================================#
+#=====================================================================================#
 # at f_repeat = 1 every draw of the B2 scan is the same sample (every star repeated), so the table has no spread.
 #   here the error bar comes from the RV noise instead, as the single-component noise resampling in
 #   single_component_comparisons_mockobs.py: the mock sample of the B1 settings is rebuilt with the scan's own rng
@@ -1437,16 +1283,19 @@ for r in np.unique(t_flag_rs['Rvir0']):
 #=========================================================================================#
 # x = the cases, y = a velocity dispersion [km/s]. all error bars are 68% (16-84%), matching Nibauer+26.
 #   literature (black):
-#     - Jarvis+26 thin-stream sigma_v_gsr (2.49 +/- 0.28; the A5 jarvis_* numbers)
+#     - Jarvis+26 thin-stream sigma_v_gsr (2.49 +/- 0.28; the A4 jarvis_* numbers)
+#     - Gialluca+21 GD-1 velocity dispersion (2.1 +/- 0.3)
 #     - Nibauer+26 (nibauer_gd1.pdf, Sec. 2): sigma_Delta_vr in their three phi1 bins (circles, clumped) and their
 #       one global sigma_binary (open square)
 #   ours, the rvir0 = 3 pc GD-1 stream (gd1_color):
-#     - the Nibauer+26-like NUTS measurement (A3): sigma_stream and sigma_binary from the posterior pooled over every
+#     - the Nibauer+26-like NUTS measurement (A2): sigma_stream and sigma_binary from the posterior pooled over every
 #       draw in samp_file (focus_survey / focus_rvir / focus_baseline: DESI, 3 pc, 5 yr; 50 draws of 160 stars,
-#       35 repeats). independent epochs, so the split between the two is set by the prior (see A4)
+#       35 repeats). independent epochs, so the split between the two is set by the prior (see A3)
+#     - the same Nibauer+26-like NUTS measurement on the whole Via catalog with every star repeated (~5 yr second
+#       epoch): sigma_stream and sigma_binary from allrep_file (A2, plotted in A5). one fit, so sum_q of its posterior
 #     - rejecting RV-variable stars, Via errors, every star with a ~5 yr second epoch (section B, f_repeat = 1):
-#       the median and sum_flag_q (5-95%) over B4's noise resamplings (t_flag_rs), so NOT a 68% bar like the rest
-#       (labelled on the plot). the B2 table's own value (one noise draw) is printed.
+#       the median and sum_flag_q over B4's noise resamplings (t_flag_rs). the B2 table's own value (one noise draw)
+#       is printed.
 #     - the truth: std of the noiseless CoM v_gsr of that same Via sample (the table's S_true)
 # output: plots/dispersion_summary.pdf
 sum_flag_table = "via_noise_nominal_multiepoch_scan_flag_avg_dt5yr_sd0.17yr" #<-- section B's table (scan_name there)
@@ -1461,6 +1310,7 @@ nib26_bins = [(r"$[-60,-40]$", 1.7, 1.2, 1.2),
               (r"$[-20,0]$",   3.7, 1.8, 1.2)] #<-- (phi1 bin [deg], sigma_Delta_vr, -, +)
 nib26_sb = (2.6, 1.4, 1.2)                     #<-- sigma_binary
 jarvis26_ts = (jarvis_svgsr_ts, jarvis_svgsr_ts_err, jarvis_svgsr_ts_err)
+gialluca21 = (2.1, 0.3, 0.3)                   #<-- Gialluca+21 velocity dispersion
 
 # ours: Nibauer+26-like, pooled NUTS samples
 assert np.isclose(sum_rvir, focus_rvir), "the NUTS samples (samp_file) are for rvir0 = %g only" % focus_rvir
@@ -1470,6 +1320,13 @@ def pooled_summary(x, q=sum_q):
     return med, med - lo, hi - med
 nib_ours_ss = pooled_summary(samp_sum['sigma_stream'])
 nib_ours_sb = pooled_summary(samp_sum['sigma_binary'])
+
+# ours: Nibauer+26-like, every Via star repeated (one fit)
+samp_ar_sum = np.load(allrep_file)
+allrep_row_sum = Table.read(table_path+nuts_allrep_name+".fits", format='fits')[0]
+assert np.isclose(allrep_row_sum['Rvir0'], sum_rvir), "allrep_file is for rvir0 = %g" % allrep_row_sum['Rvir0']
+allrep_ours_ss = pooled_summary(samp_ar_sum['sigma_stream'])
+allrep_ours_sb = pooled_summary(samp_ar_sum['sigma_binary'])
 
 # ours: rejecting variables (Via, f_repeat = 1) and the truth
 t_sum = Table.read(table_path+sum_flag_table+".fits", format='fits')
@@ -1488,6 +1345,10 @@ print("Nibauer+26-like (pooled over %i draws): sigma_stream %.2f -%.2f +%.2f, si
       % ((samp_sum['sigma_stream'].shape[0],) + nib_ours_ss + nib_ours_sb))
 print("  (truths for that run: S_true median over draws %.2f, true rms binary motion median over draws %.2f)"
       % (np.median(samp_sum['S_true']), np.median(samp_sum['sigma_binary_rms'])))
+print("Nibauer+26-like, every %s star repeated (%i stars, %s): sigma_stream %.2f -%.2f +%.2f, sigma_binary %.2f -%.2f"
+      " +%.2f km/s (truth %.3f, true rms binary motion %.2f, cap %.2f)"
+      % ((allrep_row_sum['survey'], samp_ar_sum['N_obs'][0], allrep_row_sum['baseline']) + allrep_ours_ss
+         + allrep_ours_sb + (samp_ar_sum['S_true'][0], samp_ar_sum['sigma_binary_rms'][0], samp_ar_sum['sb_cap'][0])))
 print("rejecting variables (Via, f_repeat = 1): %.3f [%.3f, %.3f] km/s (median, %i-%i%% over %i noise draws);"
       " scan table (one draw) %.3f, %i of %i stars kept (%i flagged, %i of them binaries)"
       % (flag_med, flag_lo, flag_hi, sum_flag_q[0], sum_flag_q[1], len(s_rs), r_sum['S_vgsr'], r_sum['N_fit_mean'],
@@ -1502,11 +1363,12 @@ def errpt(ax, x, v, color, **kw):
     yerr = None if (v[1] == 0 and v[2] == 0) else [[v[1]], [v[2]]]
     ax.errorbar([x], [v[0]], yerr=yerr, color=color, mec=color, **kw)
 
-x_jar, x_nib, x_nibo, x_flag, x_true = 0, 1.25, 2.75, 4, 5
+x_jar, x_gia, x_nib, x_nibo, x_nibar, x_flag, x_true = 0, 1.1, 2.35, 3.85, 5.35, 6.7, 7.8
 d_ss = 0.17                  #<-- spacing of the clumped Nibauer+26 bins
-fig, ax = plt.subplots(figsize=(15, 6))
+fig, ax = plt.subplots(figsize=(20, 6))
 
 errpt(ax, x_jar, jarvis26_ts, lit_color, **ss_kw)
+errpt(ax, x_gia, gialluca21, lit_color, **ss_kw)
 for k, (lab, med, lo, hi) in enumerate(nib26_bins):
     xk = x_nib + (k - 1)*d_ss - 0.15
     errpt(ax, xk, (med, lo, hi), lit_color, **ss_kw)
@@ -1516,6 +1378,8 @@ errpt(ax, x_nib + 0.4, nib26_sb, lit_color, **sb_kw)
 
 errpt(ax, x_nibo - 0.15, nib_ours_ss, gd1_color, **ss_kw)
 errpt(ax, x_nibo + 0.15, nib_ours_sb, gd1_color, **sb_kw)
+errpt(ax, x_nibar - 0.15, allrep_ours_ss, gd1_color, **ss_kw)
+errpt(ax, x_nibar + 0.15, allrep_ours_sb, gd1_color, **sb_kw)
 errpt(ax, x_flag, flag_ours, gd1_color, **ss_kw)
 # ax.text(x_flag + 0.1, flag_hi + 0.1, "%i-%i%%\nover noise" % sum_flag_q, ha='left', va='bottom', fontsize=11,
 #         color=gd1_color) #<-- this bar isn't 68% like the others
@@ -1525,33 +1389,30 @@ if show_truth_line:
     ax.hlines(truth_ours, x_div, x_true + 0.6, color=gd1_color, lw=1.2, ls=':', zorder=0)
 
 ax.axvline(x_div, color='0.6', lw=1, ls='--')
-ax.text(0.025, 0.95, 
-        "literature GD-1 dispersions", 
-        ha='left', va='top', fontsize=16, 
-        color=lit_color, transform=ax.transAxes)
-ax.text(0.45, 0.95, 
-        r"this work: $R_{\rm vir,0}$ = %g pc mock GD-1" % sum_rvir,
-        ha='left', va='top', fontsize=16, 
-        color=gd1_color, transform=ax.transAxes)
-
-ax.set_xticks([x_jar, x_nib, x_nibo, x_flag, x_true])
-ax.set_xticklabels(["Jarvis+26\nthin stream", "Nibauer+26", "Nibauer+26-like\n(DESI, 160 stars,\n35 repeats)",
-                    "rejecting\nRV variables\n(Via, all stars\n2 epochs)", "truth\n(noiseless\nstd)"], fontsize=14)
-ax.tick_params(axis='x', which='both', length=0)
 ax.set_xlim(x_jar - 0.6, x_true + 0.6)
+ax.text(0.025, 0.95,
+        "literature GD-1 dispersions",
+        ha='left', va='top', fontsize=16,
+        color=lit_color, transform=ax.transAxes)
+ax.text(x_div + 0.12, 0.95, #<-- x in data coords (just right of the divider), y in axes fraction
+        r"this work: $R_{\rm vir,0}$ = %g pc mock GD-1" % sum_rvir,
+        ha='left', va='top', fontsize=16,
+        color=gd1_color, transform=ax.get_xaxis_transform())
+
+ax.set_xticks([x_jar, x_gia, x_nib, x_nibo, x_nibar, x_flag, x_true])
+ax.set_xticklabels(["Jarvis+26\nthin stream", "Gialluca+21", "Nibauer+26", "Nibauer+26-like\n(DESI noise, 160 stars,\n35 repeats)",
+                    "Nibauer+26-like\n(%s, all stars\n2 epochs)" % {'desi': 'DESI', 'via': 'Via'}[allrep_row_sum['survey']],
+                    "rejecting\nRV variables\n(Via noise, all stars\n2 epochs)", "truth\n(noiseless\nstd)"], fontsize=14)
+ax.tick_params(axis='x', which='both', length=0)
 ax.set_ylim(0, 9)
 ax.set_ylabel("velocity dispersion [km/s]")
 ax.legend(handles=[plt.Line2D([], [], color='0.3', **{k: v for k, v in ss_kw.items() if k in ('marker', 'ms', 'ls')}),
                    plt.Line2D([], [], color='0.3', mfc='white', mew=2, **{k: v for k, v in sb_kw.items()
                                                                            if k in ('marker', 'ms', 'ls')})],
-          labels=[r"$\sigma_{v_r}$ (stream)", r"$\sigma_{\rm binary}$"], loc='upper right', fontsize=13,
+          labels=[r"$\sigma_{v_r}$", r"$\sigma_{\rm binary}$"], loc='upper right', fontsize=13,
           bbox_to_anchor=(1, 0.9))
 plt.savefig(plot_path+"dispersion_summary.pdf", dpi=300, bbox_inches='tight')
 
-
-# %%
-
-# %%
 
 # %%
 #=====================================================================#
@@ -1675,7 +1536,7 @@ def case_membership(data_dict, orbit, rvir0, memb_noise, memb_include_binaries):
 
 memb = {ib: case_membership(corr_dd, corr_orbit, corr_rvir0, memb_noise, ib) for ib in [False, True]} #<-- key = include_binaries
 
-# %%
+
 #=====================================================================#
 #   C2. FIGURE: |phi2| vs |v_gsr|, coloured by p_wide                   #
 #=====================================================================#
@@ -1741,390 +1602,5 @@ cb = fig.colorbar(ScalarMappable(norm=norm_pc, cmap=cocoon_cmap), cax=cax)
 cb.set_label(r'$p_{\rm wide}$')
 
 plt.savefig(plot_path+'vr_phi2_correlation.pdf')
-
-# %%
-#=====================================================================#
-#=====================================================================#
-#   D. EXTRAS, NOT IN THE PAPER                                         #
-#=====================================================================#
-#=====================================================================#
-# the rest of the NUTS / scan exploration, kept so the readme's numbers can be reproduced. needs A2 (and A3 for
-#   D3/D4, B1 for D6).
-
-# %%
-#---------------------------------------------------------------------#
-#   D1. NUTS, one draw of the repeats, every rvir0 x survey x baseline  #
-#---------------------------------------------------------------------#
-# the 160 BRIGHTEST stars of each A1 catalog, 35 random repeats (the same 35 for both baselines and both surveys:
-#   one rng per rvir0), second epoch vr_1 ('1yr') or vr_2 ('5yr'). one row per survey x rvir0 x baseline.
-# rerun_nuts_grid = False: read data/gmm_tables/jake_nuts_<nuts_tag>.fits; True: rerun (~2.5 min) and overwrite.
-# then: sigma_binary and sigma_stream vs rvir0 for nuts_plot_survey, 1 yr vs 5 yr (median, 16-84%), saved to
-#   plots/gd1_<nuts_plot_survey>_jake_nuts_<nuts_tag>.pdf.
-rerun_nuts_grid = False #<-- True: rerun the 16 fits (~2.5 min) and overwrite the table
-nuts_grid_file = table_path+"jake_nuts_"+nuts_tag+".fits"
-
-if rerun_nuts_grid:
-    print("running NUTS sampler")
-    nuts_rows = []
-    for i_r, rvir in tqdm(enumerate(rvirs)):
-        for survey_n in nuts_surveys:
-            rng_nuts = np.random.default_rng(seed=[nuts_seed, i_r]) #<-- same repeats for both surveys and baselines
-            cat, truth, repeat = jake_nuts_sample(rvir, survey_n, nuts_n_obs, nuts_n_repeat, rng_nuts)
-            for bl, k2 in nuts_baselines.items():
-                row, _ = nuts_fit_row(cat, truth, repeat, k2, nuts_seed)
-                row = {'survey': survey_n, 'Rvir0': rvir, 'baseline': bl, **row}
-                nuts_rows.append(row)
-                print("%-4s rvir0 %4g %s: sigma_stream %.2f [%.2f, %.2f] (true %.2f) | sigma_binary %.2f [%.2f, %.2f]"
-                      " (cap %.2f, true rms %.2f) | r_hat %.3f, %i divergent"
-                      % (survey_n, rvir, bl, row['sigma_stream'], row['sigma_stream_p16'], row['sigma_stream_p84'],
-                         row['S_true'], row['sigma_binary'], row['sigma_binary_p16'], row['sigma_binary_p84'],
-                         row['sb_cap'], row['sigma_binary_rms'], row['rhat_max'], row['n_divergent']))
-    nuts_table = Table(rows=nuts_rows)
-    nuts_table.meta.update({**nuts_meta, 'NOBS': nuts_n_obs, 'NREPEAT': nuts_n_repeat})
-    nuts_table.write(nuts_grid_file, overwrite=True)
-    print("wrote", nuts_grid_file)
-elif not os.path.exists(nuts_grid_file):
-    raise FileNotFoundError("%s not found: set rerun_nuts_grid = True" % nuts_grid_file)
-
-nuts_table = Table.read(nuts_grid_file, format='fits')
-nuts_plot_survey = 'desi'
-nuts_style = {'1yr': dict(color='#E84855', marker='o', dx=0.93), '5yr': dict(color='#2B59C3', marker='s', dx=1.07)}
-tp = nuts_table[nuts_table['survey'] == nuts_plot_survey]
-fig, axs = plt.subplots(1, 2, figsize=(15, 7.5))
-for ax, p, truth_col, ylabel in [(axs[0], 'sigma_binary', 'sigma_binary_rms', r'$\sigma_{\rm binary}$ [km/s]'),
-                                 (axs[1], 'sigma_stream', 'S_true', r'$\sigma_{v_r,\,\rm stream}$ [km/s]')]:
-    for bl, st in nuts_style.items():
-        tb = tp[tp['baseline'] == bl]
-        x = np.asarray(tb['Rvir0'])*st['dx']
-        y = np.asarray(tb[p])
-        ax.errorbar(x, y, yerr=[y - tb[p+'_p16'], tb[p+'_p84'] - y], color=st['color'], marker=st['marker'],
-                    ms=9, lw=2, capsize=0, ls='none',
-                    label='NUTS, %s baseline' % bl.replace('yr', ' yr'))
-        if p == 'sigma_binary':  # the true binary rms depends on which epochs are used
-            ax.plot(x, tb[truth_col], color=st['color'], marker='x', ms=10, mew=2, ls='none',
-                    label='true rms binary motion (%s)' % bl.replace('yr', ' yr'))
-    if p == 'sigma_stream':
-        tb = tp[tp['baseline'] == '1yr']
-        ax.plot(tb['Rvir0'], tb[truth_col], color='k', marker='x', ms=10, mew=2, ls='none',
-                label='truth (noiseless CoM)')
-    ax.set_xscale('log')
-    ax.set_xticks(rvirs)
-    ax.set_xticklabels(['%g' % r for r in rvirs])
-    ax.minorticks_off()
-    ax.set_xlabel(r'$r_{\rm vir,0}$ [pc]')
-    ax.set_ylabel(ylabel)
-    ax.set_ylim(bottom=0)
-    ax.legend(fontsize=13, loc='upper left' if p == 'sigma_binary' else 'upper right')
-axs[0].set_title('%s-like, %i stars, %i repeats' % ({'desi': 'DESI', 'via': 'Via'}[nuts_plot_survey],
-                                                     nuts_n_obs, nuts_n_repeat), fontsize=15)
-plt.tight_layout()
-plt.savefig(plot_path+"gd1_%s_jake_nuts_%s.pdf" % (nuts_plot_survey, nuts_tag), dpi=300, bbox_inches='tight')
-
-# %%
-#---------------------------------------------------------------------#
-#   D2. NUTS draws summary: sigma_binary and sigma_stream vs rvir0      #
-#---------------------------------------------------------------------#
-# from the A3 tables. small faint points: each draw's posterior median and 16-84%, spread out in x to the left of
-#   the tick; big square: pooled over draws (median, 16-84%); cross: the truth, at the pooled point's x.
-# output: plots/gd1_<survey>_jake_nuts_<nuts_draw_tag>_<baseline>.pdf
-nuts_draw_plot_survey, nuts_draw_plot_baseline = focus_survey, focus_baseline
-nuts_draw_color = '#2B59C3'
-td = nuts_draw_table[(nuts_draw_table['survey'] == nuts_draw_plot_survey)
-                     & (nuts_draw_table['baseline'] == nuts_draw_plot_baseline)]
-tpool = nuts_pooled_table[(nuts_pooled_table['survey'] == nuts_draw_plot_survey)
-                          & (nuts_pooled_table['baseline'] == nuts_draw_plot_baseline)]
-draw_dlogx = np.linspace(-0.11, -0.03, nuts_n_draws) #<-- log10 x offsets of the draws
-pool_dlogx = 0.04
-fig, axs = plt.subplots(1, 2, figsize=(15, 7.5))
-for ax, p, truth_col, ylabel, truth_label in [
-        (axs[0], 'sigma_binary', 'sigma_binary_rms', r'$\sigma_{\rm binary}$ [km/s]', 'true rms binary motion'),
-        (axs[1], 'sigma_stream', 'S_true', r'$\sigma_{v_r,\,\rm stream}$ [km/s]', 'truth (noiseless CoM)')]:
-    for i_r, rvir in enumerate(np.unique(td['Rvir0'])):
-        tr = td[td['Rvir0'] == rvir]
-        tr = tr[np.argsort(tr['draw'])]
-        x = rvir*10**draw_dlogx[:len(tr)]
-        y = np.asarray(tr[p])
-        ax.errorbar(x, y, yerr=[y - tr[p+'_p16'], tr[p+'_p84'] - y], color=nuts_draw_color,
-                    alpha=0.45 if nuts_n_draws <= 10 else 0.25, marker='o', ms=5, lw=1.2, capsize=0, ls='none',
-                    label=('single draw of %s' % ('stars + repeats' if nuts_draw_vary_stars else 'repeats'))
-                    if i_r == 0 else None)
-    xp_ = np.asarray(tpool['Rvir0'])*10**pool_dlogx
-    y = np.asarray(tpool[p])
-    ax.errorbar(xp_, y, yerr=[y - tpool[p+'_p16'], tpool[p+'_p84'] - y], color=nuts_draw_color, marker='s',
-                ms=10, lw=2.5, capsize=0, ls='none', label='pooled over %i draws' % nuts_n_draws)
-    ax.plot(xp_, tpool[truth_col], color='k', marker='x', ms=11, mew=2.5, ls='none', label=truth_label)
-    ax.set_xscale('log')
-    ax.set_xticks(rvirs)
-    ax.set_xticklabels(['%g' % r for r in rvirs])
-    ax.minorticks_off()
-    ax.set_xlabel(r'$r_{\rm vir,0}$ [pc]')
-    ax.set_ylabel(ylabel)
-    ax.set_ylim(bottom=0)
-    ax.legend(fontsize=13, loc='upper right')
-axs[0].set_title('%s-like, %i stars, %i repeats (%s baseline)'
-                 % ({'desi': 'DESI', 'via': 'Via'}[nuts_draw_plot_survey], nuts_n_obs, nuts_n_repeat,
-                    nuts_draw_plot_baseline.replace('yr', ' yr')), fontsize=15)
-plt.tight_layout()
-plt.savefig(plot_path+"gd1_%s_jake_nuts_%s_%s.pdf" % (nuts_draw_plot_survey, nuts_draw_tag, nuts_draw_plot_baseline),
-            dpi=300, bbox_inches='tight')
-
-# %%
-#---------------------------------------------------------------------#
-#   D3. per-draw NUTS medians: sigma_stream vs sigma_binary             #
-#---------------------------------------------------------------------#
-# NOT the joint posterior: each point is one A3 draw's marginal posterior medians, with that draw's marginal
-#   16-84% as error bars in x and y, coloured by the number of binaries among the draw's 35 repeats.
-# big square: the pooled median and 16-84% in each sigma. truth: the noiseless CoM dispersion of the draw's 160
-#   stars (horizontal) and the rms true binary motion over them at the two epochs used (vertical); line = median
-#   over draws, band = their 16-84%. output (commented out): plots/gd1_<survey>_<table>_rvir<X>_<baseline>_medians.pdf
-sel_ = lambda t: t[(t['survey'] == focus_survey) & (t['baseline'] == focus_baseline)
-                   & np.isclose(t['Rvir0'], focus_rvir)]
-med_tab, med_pool = sel_(nuts_draw_table), sel_(nuts_pooled_table)[0]
-
-fig, ax = plt.subplots(figsize=(8, 8))
-sb, ss = np.asarray(med_tab['sigma_binary']), np.asarray(med_tab['sigma_stream'])
-ax.errorbar(sb, ss, xerr=[sb - med_tab['sigma_binary_p16'], med_tab['sigma_binary_p84'] - sb],
-            yerr=[ss - med_tab['sigma_stream_p16'], med_tab['sigma_stream_p84'] - ss],
-            fmt='none', ecolor='0.6', elinewidth=0.8, alpha=0.5, zorder=2)
-sc_ = ax.scatter(sb, ss, c=med_tab['n_bin_repeat'], cmap='viridis', s=45, edgecolor='k', lw=0.6, zorder=3)
-fig.colorbar(sc_, ax=ax, label='binaries among the %i repeats' % med_pool['N_repeat'], fraction=0.046, pad=0.03)
-
-# pooled
-ax.errorbar(med_pool['sigma_binary'], med_pool['sigma_stream'],
-            xerr=[[med_pool['sigma_binary'] - med_pool['sigma_binary_p16']],
-                  [med_pool['sigma_binary_p84'] - med_pool['sigma_binary']]],
-            yerr=[[med_pool['sigma_stream'] - med_pool['sigma_stream_p16']],
-                  [med_pool['sigma_stream_p84'] - med_pool['sigma_stream']]],
-            fmt='s', color=gd1_color, mec='k', ms=12, elinewidth=2.5, capsize=0, zorder=5,
-            label='pooled over %i draws' % len(med_tab))
-
-# truths: median over draws (line) and 16-84% over draws (band)
-for col, axline, axspan in [('S_true', ax.axhline, ax.axhspan), ('sigma_binary_rms', ax.axvline, ax.axvspan)]:
-    lo, mid, hi = np.percentile(med_tab[col], [16, 50, 84])
-    axspan(lo, hi, color='k', alpha=0.08, lw=0, zorder=0)
-    axline(mid, color='k', ls='--', lw=1.2, zorder=1,
-           label='truth (noiseless CoM)' if col == 'S_true' else 'true rms binary motion')
-
-lim = 1.05*max(np.max(med_tab['sigma_binary_p84']), np.max(med_tab['sigma_stream_p84']))
-ax.plot([0, lim], [0, lim], color='k', ls=':', lw=1, zorder=1, label='1:1')
-ax.set_xlim(0, lim)
-ax.set_ylim(0, lim)
-ax.set_xlabel(r'$\sigma_{\rm binary}$ [km/s] (per-draw posterior median)')
-ax.set_ylabel(r'$\sigma_{v_r,\,\rm stream}$ [km/s] (per-draw posterior median)')
-ax.set_title('%s-like, $r_{\\rm vir,0}$ = %g pc, %s baseline, %s epochs'
-             % ({'desi': 'DESI', 'via': 'Via'}[focus_survey], focus_rvir,
-                focus_baseline.replace('yr', ' yr'), nuts_draw_table.meta['LIKELIHD']), fontsize=14)
-ax.legend(fontsize=11, loc='upper left')
-# plt.savefig(plot_path+"gd1_%s_jake_nuts_%s_rvir%g_%s_medians.pdf" % (focus_survey, nuts_draw_tag, focus_rvir,
-#                                                                     focus_baseline), dpi=300, bbox_inches='tight')
-
-# %%
-#---------------------------------------------------------------------#
-#   D4. pooled joint + marginal posterior (corner)                      #
-#---------------------------------------------------------------------#
-# from the A3 samples (samp). main panel: the POOLED joint posterior (every draw's samples, equal weight) as a 2D
-#   histogram, with its 68% and 95% highest-density regions (on the histogram smoothed by contour_smooth bins);
-#   optionally (show_draw_contours) each draw's own 68% contour, faint.
-# side panels: the marginals, all as unit-area densities (so a single draw's is taller than the pooled one).
-#   pooled = filled histogram with its median (solid) and 16-84% (dotted); each draw's own = faint step histograms.
-# truth (black dashed): the noiseless CoM dispersion of the 160 stars and the rms true binary motion over them,
-#   median over draws. 1:1 dotted. note sigma_binary's prior is truncated at each draw's own sb_cap.
-# output (commented out): plots/gd1_<survey>_jake_nuts_<nuts_draw_tag>_rvir<X>_<baseline>_joint.pdf
-show_draw_contours = True #<-- each draw's 68% contour in the joint panel
-marg_ymax = 2.5           #<-- marginal panels' density axis limit, in units of the pooled histogram's peak
-
-ss_d, sb_d = samp['sigma_stream'], samp['sigma_binary'] #<-- (n_draws, n_samples)
-ss_all, sb_all = ss_d.ravel(), sb_d.ravel()
-n_draws_s = ss_d.shape[0]
-
-lim_j = np.percentile(np.concatenate([ss_all, sb_all]), 99.5)
-edges = np.linspace(0, lim_j, n_bins_joint + 1)
-centers = 0.5*(edges[1:] + edges[:-1])
-
-fig = plt.figure(figsize=(9, 9))
-gs = fig.add_gridspec(2, 2, width_ratios=[4, 1], height_ratios=[1, 4], wspace=0.04, hspace=0.04)
-ax_j = fig.add_subplot(gs[1, 0])
-ax_x = fig.add_subplot(gs[0, 0], sharex=ax_j)
-ax_y = fig.add_subplot(gs[1, 1], sharey=ax_j)
-
-# joint: pooled 2D histogram + 68/95% contours (+ each draw's 68%)
-H, _, _ = np.histogram2d(sb_all, ss_all, bins=[edges, edges])
-ax_j.pcolormesh(edges, edges, H.T, cmap='Greys', shading='flat', rasterized=True, zorder=0)
-Hs = gaussian_filter(H, contour_smooth)
-l95, l68 = hpd_levels(Hs, [0.95, 0.68])
-for lev, a in [(l95, 0.15), (l68, 0.25)]: #<-- shade inside the 95% and 68% regions
-    ax_j.contourf(centers, centers, Hs.T, levels=[lev, 1.01*Hs.max()], colors=[gd1_color], alpha=a, zorder=1)
-ax_j.contour(centers, centers, Hs.T, levels=[l95, l68], colors=[gd1_color], linewidths=[1.5, 2.5], zorder=3)
-if show_draw_contours:
-    for k in range(n_draws_s):
-        Hk, _, _ = np.histogram2d(sb_d[k], ss_d[k], bins=[edges, edges])
-        Hk = gaussian_filter(Hk, contour_smooth)
-        ax_j.contour(centers, centers, Hk.T, levels=hpd_levels(Hk, [0.68]), colors=['C0'], linewidths=0.6,
-                     alpha=0.35, zorder=2)
-ax_j.plot([0, lim_j], [0, lim_j], color='k', ls=':', lw=1, zorder=1)
-S_true_med, sb_rms_med = np.median(samp['S_true']), np.median(samp['sigma_binary_rms'])
-ax_j.axhline(S_true_med, color='k', ls='--', lw=1.2, zorder=4)
-ax_j.axvline(sb_rms_med, color='k', ls='--', lw=1.2, zorder=4)
-ax_j.set_xlim(0, lim_j)
-ax_j.set_ylim(0, lim_j)
-ax_j.set_xlabel(r'$\sigma_{\rm binary}$ [km/s]')
-ax_j.set_ylabel(r'$\sigma_{v_r,\,\rm stream}$ [km/s]')
-
-# marginals
-for ax_m, d_draws, d_all, truth_val, orient in [(ax_x, sb_d, sb_all, sb_rms_med, 'vertical'),
-                                                 (ax_y, ss_d, ss_all, S_true_med, 'horizontal')]:
-    for k in range(n_draws_s):
-        ax_m.hist(d_draws[k], bins=edges, density=True, orientation=orient, histtype='step', color='C0', lw=0.6,
-                  alpha=0.35, zorder=1)
-    n_pool, _, _ = ax_m.hist(d_all, bins=edges, density=True, orientation=orient, color=gd1_color, alpha=0.35,
-                             lw=0, zorder=2)
-    ax_m.hist(d_all, bins=edges, density=True, orientation=orient, histtype='step', color=gd1_color, lw=2, zorder=3)
-    (ax_m.set_ylim if orient == 'vertical' else ax_m.set_xlim)(0, marg_ymax*np.max(n_pool))
-    p16, p50, p84 = np.percentile(d_all, [16, 50, 84])
-    line = ax_m.axvline if orient == 'vertical' else ax_m.axhline
-    line(p50, color=gd1_color, ls='-', lw=1.5)
-    for q in (p16, p84):
-        line(q, color=gd1_color, ls=':', lw=1.5)
-    line(truth_val, color='k', ls='--', lw=1.2)
-ax_x.tick_params(labelbottom=False, labelleft=False)
-ax_y.tick_params(labelleft=False, labelbottom=False)
-ss16, ss50, ss84 = np.percentile(ss_all, [16, 50, 84])
-sb16, sb50, sb84 = np.percentile(sb_all, [16, 50, 84])
-ax_x.set_title('%s-like, $r_{\\rm vir,0}$ = %g pc, %s, %i draws\n'
-               % ({'desi': 'DESI', 'via': 'Via'}[focus_survey], focus_rvir,
-                  focus_baseline.replace('yr', ' yr'), n_draws_s)
-               + r'$\sigma_{\rm stream} = %.2f^{+%.2f}_{-%.2f}$, $\sigma_{\rm binary} = %.2f^{+%.2f}_{-%.2f}$ km/s'
-               % (ss50, ss84 - ss50, ss50 - ss16, sb50, sb84 - sb50, sb50 - sb16), fontsize=13)
-ax_c = fig.add_subplot(gs[0, 1]) # legend in the empty corner
-ax_c.axis('off')
-ax_c.legend(handles=[plt.Line2D([], [], color=gd1_color, lw=2.5, label='pooled\n(68, 95%)'),
-                     plt.Line2D([], [], color='C0', lw=1, alpha=0.6, label='single draws'),
-                     plt.Line2D([], [], color='k', ls='--', lw=1.2, label='truth')],
-            loc='center', fontsize=10, frameon=False)
-# plt.savefig(plot_path+"gd1_%s_jake_nuts_%s_rvir%g_%s_joint.pdf" % (focus_survey, nuts_draw_tag, focus_rvir,
-#                                                                   focus_baseline), dpi=300, bbox_inches='tight')
-
-# %%
-#---------------------------------------------------------------------#
-#   D5. NUTS with EVERY star repeated: the whole Via catalog, 2 epochs  #
-#---------------------------------------------------------------------#
-# the same fit (nuts_model: same priors, sigma_binary cap, nuts_shared_stream likelihood), but instead of 160 stars
-#   with 35 repeats: every star of the A1 catalog for (nuts_allrep_rvir, nuts_allrep_survey) with finite errors
-#   (jake_nuts_pool: 1577 of the 1578 for Via), ALL of them with a second epoch (vr_0 and the ~5 yr vr_2). nothing
-#   random about the sample, so it's one fit (jax key nuts_seed).
-# rerun_nuts_allrep = False: read the saved .npz; True: rerun (~1 min) and overwrite it + the one-row table.
-# outputs: data/nuts_samples/jake_nuts_allrepeat_<shared|indep>_cap<std|max>_<survey>_rvir<X>_<baseline>.npz (A3's
-#   format with one "draw"), data/gmm_tables/<same name>.fits (nuts_fit_row's columns).
-# then the joint + marginal posterior, as D4 for one fit. show_truth_allrep: the truths (black dashed) and the
-#   true total width (grey dashed arc). output (commented out): plots/gd1_<name>_joint.pdf
-rerun_nuts_allrep = False #<-- True: rerun the fit (~1 min) and overwrite the .npz + table
-show_truth_allrep = False
-
-nuts_allrep_survey = 'via'
-nuts_allrep_rvir = 3
-nuts_allrep_baseline = ('5yr', 2) #<-- name, which of the catalog's epochs is the second one
-nuts_allrep_name = "jake_nuts_allrepeat_%s_cap%s_%s_rvir%g_%s" % ('shared' if nuts_shared_stream else 'indep',
-                                                                  nuts_sb_cap, nuts_allrep_survey, nuts_allrep_rvir,
-                                                                  nuts_allrep_baseline[0])
-allrep_file = nuts_samples_path+nuts_allrep_name+".npz"
-
-if rerun_nuts_allrep:
-    cat_all, truth_all = jake_nuts_pool(nuts_allrep_rvir, nuts_allrep_survey)
-    repeat_all = np.ones(len(cat_all), dtype=bool)
-    row_all, s_all = nuts_fit_row(cat_all, truth_all, repeat_all, nuts_allrep_baseline[1], nuts_seed)
-    row_all = {'survey': nuts_allrep_survey, 'Rvir0': nuts_allrep_rvir, 'baseline': nuts_allrep_baseline[0], **row_all}
-    print("%s rvir0 %g %s, %i stars all repeated (%i binaries): sigma_stream %.2f [%.2f, %.2f] (true %.2f) | "
-          "sigma_binary %.2f [%.2f, %.2f] (cap %.2f, true rms %.2f) | r_hat %.3f, %i div"
-          % (nuts_allrep_survey, nuts_allrep_rvir, nuts_allrep_baseline[0], row_all['N_obs'], row_all['n_bin'],
-             row_all['sigma_stream'], row_all['sigma_stream_p16'], row_all['sigma_stream_p84'], row_all['S_true'],
-             row_all['sigma_binary'], row_all['sigma_binary_p16'], row_all['sigma_binary_p84'], row_all['sb_cap'],
-             row_all['sigma_binary_rms'], row_all['rhat_max'], row_all['n_divergent']))
-
-    os.makedirs(nuts_samples_path, exist_ok=True)
-    np.savez_compressed(allrep_file,
-                        **{p: s_all[p][None, :].astype(np.float32) for p in ['sigma_stream', 'sigma_binary', 'mu']},
-                        **{c: np.array([row_all[c]]) for c in ['S_true', 'sigma_binary_rms', 'sb_cap', 'n_bin',
-                                                                'n_bin_repeat', 'N_obs']})
-    t_ = Table(rows=[row_all])
-    t_.meta.update({**nuts_meta, 'NOBS': row_all['N_obs'], 'NREPEAT': row_all['N_repeat']})
-    t_.write(table_path+nuts_allrep_name+".fits", overwrite=True)
-elif not os.path.exists(allrep_file):
-    raise FileNotFoundError("%s not found: set rerun_nuts_allrep = True" % allrep_file)
-
-samp_ar = np.load(allrep_file)
-ss1, sb1 = samp_ar['sigma_stream'][0], samp_ar['sigma_binary'][0]
-S_true1, sb_rms1, sb_cap1 = samp_ar['S_true'][0], samp_ar['sigma_binary_rms'][0], samp_ar['sb_cap'][0]
-
-lim_1 = 1.05*max(np.percentile(np.concatenate([ss1, sb1]), 99.5), np.hypot(S_true1, sb_rms1) if show_truth_allrep else 0)
-edges1 = np.linspace(0, lim_1, n_bins_joint + 1)
-centers1 = 0.5*(edges1[1:] + edges1[:-1])
-
-fig = plt.figure(figsize=(9, 9))
-gs = fig.add_gridspec(2, 2, width_ratios=[4, 1], height_ratios=[1, 4], wspace=0.04, hspace=0.04)
-ax_j = fig.add_subplot(gs[1, 0])
-ax_x = fig.add_subplot(gs[0, 0], sharex=ax_j)
-ax_y = fig.add_subplot(gs[1, 1], sharey=ax_j)
-
-H1, _, _ = np.histogram2d(sb1, ss1, bins=[edges1, edges1])
-ax_j.pcolormesh(edges1, edges1, H1.T, cmap='Greys', shading='flat', rasterized=True, zorder=0)
-H1s = gaussian_filter(H1, contour_smooth)
-l95, l68 = hpd_levels(H1s, [0.95, 0.68])
-for lev, a in [(l95, 0.15), (l68, 0.25)]:
-    ax_j.contourf(centers1, centers1, H1s.T, levels=[lev, 1.01*H1s.max()], colors=[gd1_color], alpha=a, zorder=1)
-ax_j.contour(centers1, centers1, H1s.T, levels=[l95, l68], colors=[gd1_color], linewidths=[1.5, 2.5], zorder=3)
-ax_j.plot([0, lim_1], [0, lim_1], color='k', ls=':', lw=1, zorder=1)
-if show_truth_allrep:
-    th = np.linspace(0, np.pi/2, 200)
-    ax_j.plot(np.hypot(S_true1, sb_rms1)*np.cos(th), np.hypot(S_true1, sb_rms1)*np.sin(th), color='0.4', ls='--',
-              lw=1, zorder=4)
-    ax_j.axhline(S_true1, color='k', ls='--', lw=1.2, zorder=4)
-    ax_j.axvline(sb_rms1, color='k', ls='--', lw=1.2, zorder=4)
-ax_j.set_xlim(0, lim_1)
-ax_j.set_ylim(0, lim_1)
-ax_j.set_xlabel(r'$\sigma_{\rm binary}$ [km/s]')
-ax_j.set_ylabel(r'$\sigma_{v_r,\,\rm stream}$ [km/s]')
-
-for ax_m, d1, truth_val, orient in [(ax_x, sb1, sb_rms1, 'vertical'), (ax_y, ss1, S_true1, 'horizontal')]:
-    ax_m.hist(d1, bins=edges1, density=True, orientation=orient, color=gd1_color, alpha=0.35, lw=0)
-    ax_m.hist(d1, bins=edges1, density=True, orientation=orient, histtype='step', color=gd1_color, lw=2)
-    p16, p50, p84 = np.percentile(d1, [16, 50, 84])
-    line = ax_m.axvline if orient == 'vertical' else ax_m.axhline
-    line(p50, color=gd1_color, ls='-', lw=1.5)
-    for q in (p16, p84):
-        line(q, color=gd1_color, ls=':', lw=1.5)
-    if show_truth_allrep:
-        line(truth_val, color='k', ls='--', lw=1.2)
-ax_x.set_ylim(bottom=0)
-ax_y.set_xlim(left=0)
-ax_x.tick_params(labelbottom=False, labelleft=False)
-ax_y.tick_params(labelleft=False, labelbottom=False)
-ss16, ss50, ss84 = np.percentile(ss1, [16, 50, 84])
-sb16, sb50, sb84 = np.percentile(sb1, [16, 50, 84])
-ax_x.set_title('%s-like, $r_{\\rm vir,0}$ = %g pc, %s, all %i stars repeated (%i binaries)\n'
-               % ({'desi': 'DESI', 'via': 'Via'}[nuts_allrep_survey], nuts_allrep_rvir,
-                  nuts_allrep_baseline[0].replace('yr', ' yr'), samp_ar['N_obs'][0], samp_ar['n_bin'][0])
-               + r'$\sigma_{\rm stream} = %.2f^{+%.2f}_{-%.2f}$, $\sigma_{\rm binary} = %.2f^{+%.2f}_{-%.2f}$ km/s'
-               % (ss50, ss84 - ss50, ss50 - ss16, sb50, sb84 - sb50, sb50 - sb16), fontsize=13)
-ax_c = fig.add_subplot(gs[0, 1])
-ax_c.axis('off')
-# plt.savefig(plot_path+"gd1_%s_joint.pdf" % nuts_allrep_name, dpi=300, bbox_inches='tight')
-
-# %%
-#---------------------------------------------------------------------#
-#   D6. sigma_binary vs f_repeat (B's scan)                             #
-#---------------------------------------------------------------------#
-# median, 16-84% over draws, fitted ('fit') or estimated from dv ('dv'), against the rms binary motion (dotted: per
-#   epoch, over every star; dashed: the epoch-to-epoch part). empty for sb_mode 'avg' / 'flag' (no sigma_binary).
-fig, ax = plt.subplots()
-for k, rvir in enumerate(rvirs):
-    t = t_scan[t_scan['Rvir0']==rvir]
-    t = t[np.argsort(t['f_repeat'])]
-    ax.fill_between(t['f_repeat'], t['sigma_binary_p16'], t['sigma_binary_p84'], color='C%i'%k, alpha=0.2, lw=0)
-    ax.plot(t['f_repeat'], t['sigma_binary'], marker='o', color='C%i'%k, label='%.2f pc' % rvir)
-    ax.axhline(t['sigma_binary_rms'][0], color='C%i'%k, ls=':', lw=1)
-    ax.axhline(t['sigma_binary_rms_diff'][0], color='C%i'%k, ls='--', lw=1)
-ax.set_xlabel("$f_{\\rm repeat}$")
-ax.set_ylabel("$\\sigma_{\\rm binary}$ (%s) [km/s]" % ('fitted' if t_scan.meta['SBMODE'] == 'fit' else 'from $\\Delta v$'))
-ax.legend(fontsize=12)
 
 # %%
