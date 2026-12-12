@@ -707,7 +707,7 @@ ax_c.axis('off')
 #   B1. Via-like observations, rejecting RV variables: settings + functions
 #=====================================================================#
 # assume you observe every star that passes the nominal selection of a survey (scan_survey = gmm.py's noise case
-#   of the same name: 'via' / 'via10hr' = rverr < 5 with the Via 1 hr / 10 hr errors; 'desi' = the N_jarvis = 679
+#   of the same name: 'via' = rverr < 5 with the Via 1 hr errors; 'desi' = the N_jarvis = 679
 #   brightest in catalog G, rverr < 10; good Gaia PMs either way; a binary is one source), and a random fraction
 #   f_repeat of them get a SECOND RV epoch, ~dt_mean_yr after the first. sb_mode = 'flag' (the paper): repeat
 #   stars that paf.get_detections calls RV variable (chi^2 of the two epochs about their mean, p < 0.1) are
@@ -718,24 +718,27 @@ ax_c.axis('off')
 #   (semi, ecc, masses; random inclination, periapsis argument and phase), about its NOISELESS CoM v_gsr; singles
 #   sit at their CoM v_gsr. two epochs, Delta t ~ N(dt_mean_yr, dt_sd_yr); each epoch gets a fresh noise draw
 #   with the star's rverr_<scan_survey>.
-# the scan: f_repeat = 0.2, 0.3, ..., 1.0. for each random draw the repeat stars are the first
-#   round(f_repeat * N_obs) of ONE random permutation of the sample, so each step really is "add 10% more stars
-#   to the repeat sample" (nested). the RV curves and noise are drawn once per rvir0 (in load_mock_sample).
+# the scan: f_repeat = 0.2, 0.3, ..., 1.0 for DESI, 0.2, 0.6, 1.0 for Via. for each random draw the repeat stars
+#   are the first round(f_repeat * N_obs) of ONE random permutation of the sample, so each step adds more stars
+#   to the repeat sample (nested). the RV curves and noise are drawn once per rvir0 (in load_mock_sample).
 scan_survey = 'via'     #<-- 'via':     rverr_via (viamock, 1 hr / 1 exposure); rverr < 5 (~1577 GD-1 stars).
-                        #    'via10hr': rverr_via10hr (10 hr / 10 exposures); rverr < 5. same stars as 'via'.
                         #    'desi':    rverr_desi (Jarvis+26 V_ERRs by rank); the 679 brightest, rverr < 10.
-                        #    all: good Gaia PMs (pm_err < 0.5 mas/yr), catalog-matched, binaries case (primaries trim).
-scan_survey_label = {'desi': 'DESI', 'via': 'Via', 'via10hr': 'Via 10 hr'}[scan_survey]
+                        #    both: good Gaia PMs (pm_err < 0.5 mas/yr), catalog-matched, binaries case (primaries trim).
+scan_survey_label = {'desi': 'DESI', 'via': 'Via'}[scan_survey]
 
 f_repeat_nominal = 0.2 # ~ Nibauer+26 (35/160): fraction of sources with a second RV epoch
-f_repeats = np.round(np.arange(f_repeat_nominal, 1.0 + 1e-9, 0.1), 2) # 0.2, 0.3, ..., 1.0
+if scan_survey == 'via':
+    f_repeats = np.array([0.2, 0.6, 1.0]) #<-- coarse for Via (only f_repeat = 1 is used), to keep the scan short. the
+                                          #   rng draws don't depend on the grid, so B4 still replays the same samples
+else:
+    f_repeats = np.round(np.arange(f_repeat_nominal, 1.0 + 1e-9, 0.1), 2) # 0.2, 0.3, ..., 1.0
 scan_n_draws = 10      # random choices of the repeat stars, to see how much the choice matters
 
 ### the mock second epoch (load_mock_sample)
 multi_epoch = True     #<-- True: two mock epochs on Keplerian RV curves. False: one observed epoch, the sim's
                        #    instantaneous primary v_gsr + the saved noise draw; only sb_mode='dv' works then.
 dt_mean_yr = 5.0       # time between the two epochs ~ N(dt_mean_yr, dt_sd_yr) [yr]
-dt_sd_yr = 2./12.
+dt_sd_yr = 6./12.      #<-- 6 months: the same as the for_jake/ catalogs' ~5 yr epoch (jake_epochs_yr), i.e. as the Nibauer+26-like fits
 
 ### which measurement the scan makes
 sb_mode = 'flag'        #<-- 'flag': no sigma_binary. repeat stars flagged as RV variable by paf.get_detections (chi^2
@@ -844,7 +847,7 @@ def flag_rv_variable(v_epochs, rverr, repeat, v_com):
 def load_mock_sample(rvir, survey=scan_survey, multi_epoch=multi_epoch, rng=None,
                      dt_mean_yr=dt_mean_yr, dt_sd_yr=dt_sd_yr):
     """
-    GD-1, `survey` noise ('desi', 'via' or 'via10hr'), binaries case (primary RVs): every system gmm.py's
+    GD-1, `survey` noise ('desi' or 'via'), binaries case (primary RVs): every system gmm.py's
     case with noise=survey would fit (include_binaries=True). returns a dict of everything the experiment
     needs, all length N_obs. always: v_com (true CoM v_gsr), v_pri (the sim's instantaneous primary v_gsr),
     v_noise (the saved noise draw for that survey), x_err, phi2, mG, is_binary. with multi_epoch=False the
@@ -878,11 +881,11 @@ def load_mock_sample(rvir, survey=scan_survey, multi_epoch=multi_epoch, rng=None
     ### the nominal selection, exactly as gmm.py's `use` for noise=survey:
     #   cut & matched & good_pm & good_RV & nonrem, with good_RV =
     #     'desi':           (N_jarvis brightest in catalog mG, NaNs last) & rverr_desi < 10
-    #     'via', 'via10hr': rverr_<survey> < 5 (NaN rverr, i.e. NaN log_Teff, fails it)
+    #     'via':            rverr_via < 5 (NaN rverr, i.e. NaN log_Teff, fails it)
     #   matched_p is inside cut_for_catalog_photometry_primaries (unbound & trim_new_primaries
     #   & nonrem & |v_gsr| < 30), so the cut/nonrem terms are already implied.
-    if survey not in ('desi', 'via', 'via10hr'):
-        raise ValueError("survey must be 'desi', 'via' or 'via10hr', got %r" % (survey,))
+    if survey not in ('desi', 'via'):
+        raise ValueError("survey must be 'desi' or 'via', got %r" % (survey,))
     rverr_all = nd['rverr_'+survey]
     good_pm = nd['pm_err_gaia']*(u.microarcsecond/u.yr).to(u.mas/u.yr) < 0.5
     if survey == 'desi':
@@ -1298,7 +1301,7 @@ for r in np.unique(t_flag_rs['Rvir0']):
 #       is printed.
 #     - the truth: std of the noiseless CoM v_gsr of that same Via sample (the table's S_true)
 # output: plots/dispersion_summary.pdf
-sum_flag_table = "via_noise_nominal_multiepoch_scan_flag_avg_dt5yr_sd0.17yr" #<-- section B's table (scan_name there)
+sum_flag_table = "via_noise_nominal_multiepoch_scan_flag_avg_dt5yr_sd0.5yr" #<-- section B's table (scan_name there)
 sum_rvir = focus_rvir        #<-- 3 pc; the NUTS samples only exist there
 sum_q = (16, 84)             #<-- percentiles for our NUTS error bars
 sum_flag_q = (16, 84)         #<-- percentiles over B4's noise resamplings for the rejecting-variables bar
