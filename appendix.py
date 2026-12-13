@@ -1291,6 +1291,9 @@ for r in np.unique(t_flag_rs['Rvir0']):
 #     - Nibauer+26 (nibauer_gd1.pdf, Sec. 2): sigma_Delta_vr in their three phi1 bins (circles, clumped) and their
 #       one global sigma_binary (open square)
 #   ours, the rvir0 = 3 pc GD-1 stream (gd1_color):
+#     - one epoch, binary orbits included (sum_1ep_survey = DESI noise and selection, 679 stars): the single-component
+#       sigma_v_gsr of gmm.py's noisy binaries sample, median and sum_1ep_q over the 50 noise draws of
+#       single_component_comparisons_mockobs.py's resampling table (the open circle at 3 pc in its figure / A4)
 #     - the Nibauer+26-like NUTS measurement (A2): sigma_stream and sigma_binary from the posterior pooled over every
 #       draw in samp_file (focus_survey / focus_rvir / focus_baseline: DESI, 3 pc, 5 yr; 50 draws of 160 stars,
 #       35 repeats). independent epochs, so the split between the two is set by the prior (see A3)
@@ -1305,6 +1308,8 @@ sum_flag_table = "via_noise_nominal_multiepoch_scan_flag_avg_dt5yr_sd0.5yr" #<--
 sum_rvir = focus_rvir        #<-- 3 pc; the NUTS samples only exist there
 sum_q = (16, 84)             #<-- percentiles for our NUTS error bars
 sum_flag_q = (16, 84)         #<-- percentiles over B4's noise resamplings for the rejecting-variables bar
+sum_1ep_survey = 'desi'      #<-- whose noise draws the one-epoch point uses (needs <survey>_noise_1comp_resampled_n50.fits)
+sum_1ep_q = (16, 84)         #<-- percentiles over those noise draws for the one-epoch bar
 show_truth_line = True       #<-- dotted horizontal line at the truth across our cases
 
 # literature values [km/s]: (median, -err, +err)
@@ -1344,6 +1349,19 @@ flag_lo, flag_med, flag_hi = np.percentile(s_rs, [sum_flag_q[0], 50, sum_flag_q[
 flag_ours = (flag_med, flag_med - flag_lo, flag_hi - flag_med)
 truth_ours = r_sum['S_true'][i_vgsr] #<-- (phi2, v_gsr) order, i_vgsr from B1
 
+# ours: one epoch, binary orbits included, single gaussian (single_component_comparisons_mockobs.py's resampling)
+rs_1ep_file = resamp_dir+"%s_noise_1comp_resampled_n50.fits" % sum_1ep_survey
+if not os.path.exists(rs_1ep_file):
+    raise FileNotFoundError("%s not found: run the noise resampling cell of single_component_comparisons_mockobs.py"
+                            " with survey = %r" % (rs_1ep_file, sum_1ep_survey))
+t_1ep = Table.read(rs_1ep_file, format='fits')
+sel_1ep = (t_1ep['include_binaries'] == True) & np.isclose(t_1ep['Rvir0'], sum_rvir)
+assert sel_1ep.sum() > 0, "no binaries, rvir0 = %g rows in %s" % (sum_rvir, rs_1ep_file)
+s_1ep = t_1ep['S_1comp'][sel_1ep][:, -1] #<-- (phi2, v_phi1, v_phi2, v_gsr) order
+n_1ep = int(np.median(t_1ep['N_fit'][sel_1ep]))
+lo_1ep, med_1ep, hi_1ep = np.percentile(s_1ep, [sum_1ep_q[0], 50, sum_1ep_q[1]])
+onee_ours = (med_1ep, med_1ep - lo_1ep, hi_1ep - med_1ep)
+
 print("Nibauer+26-like (pooled over %i draws): sigma_stream %.2f -%.2f +%.2f, sigma_binary %.2f -%.2f +%.2f km/s"
       % ((samp_sum['sigma_stream'].shape[0],) + nib_ours_ss + nib_ours_sb))
 print("  (truths for that run: S_true median over draws %.2f, true rms binary motion median over draws %.2f)"
@@ -1356,17 +1374,21 @@ print("rejecting variables (Via, f_repeat = 1): %.3f [%.3f, %.3f] km/s (median, 
       " scan table (one draw) %.3f, %i of %i stars kept (%i flagged, %i of them binaries)"
       % (flag_med, flag_lo, flag_hi, sum_flag_q[0], sum_flag_q[1], len(s_rs), r_sum['S_vgsr'], r_sum['N_fit_mean'],
          r_sum['N_obs'], r_sum['n_flagged_mean'], r_sum['n_flagged_bin_mean']))
+print("one epoch, binary orbits included (%s, %i stars): %.3f [%.3f, %.3f] km/s (median, %i-%i%% over %i noise draws);"
+      " saved draw %.3f" % (sum_1ep_survey, n_1ep, med_1ep, lo_1ep, hi_1ep, sum_1ep_q[0], sum_1ep_q[1], len(s_1ep),
+                            t_1ep['S_1comp_saved'][sel_1ep][0, -1]))
 print("truth (noiseless CoM std, Via sample of %i): %.3f km/s" % (r_sum['N_obs'], truth_ours))
 
 # --- plot ---
 lit_color = 'k'
 ss_kw = dict(marker='o', ms=11, capsize=4, elinewidth=2, ls='none')                       #<-- stream dispersions
 sb_kw = dict(marker='s', ms=11, capsize=4, elinewidth=2, ls='none', mfc='white', mew=2)   #<-- sigma_binary
+ss_small_kw = dict(ss_kw, ms=4) #<-- smaller marker for the one-epoch and rejecting-variables points (tight bars)
 def errpt(ax, x, v, color, **kw):
     yerr = None if (v[1] == 0 and v[2] == 0) else [[v[1]], [v[2]]]
     ax.errorbar([x], [v[0]], yerr=yerr, color=color, mec=color, **kw)
 
-x_jar, x_gia, x_nib, x_nibo, x_nibar, x_flag, x_true = 0, 1.1, 2.35, 3.85, 5.35, 6.7, 7.8
+x_jar, x_gia, x_nib, x_1ep, x_nibo, x_nibar, x_flag, x_true = 0, 1.1, 2.35, 3.75, 5.15, 6.65, 8.0, 9.1
 d_ss = 0.17                  #<-- spacing of the clumped Nibauer+26 bins
 fig, ax = plt.subplots(figsize=(20, 6))
 
@@ -1379,15 +1401,16 @@ for k, (lab, med, lo, hi) in enumerate(nib26_bins):
 errpt(ax, x_nib + 0.4, nib26_sb, lit_color, **sb_kw)
 # ax.text(x_nib - 0.15, 7.45, r"$\phi_1$ bin [deg]", ha='center', va='bottom', fontsize=12, color=lit_color)
 
+errpt(ax, x_1ep, onee_ours, gd1_color, **ss_small_kw)
 errpt(ax, x_nibo - 0.15, nib_ours_ss, gd1_color, **ss_kw)
 errpt(ax, x_nibo + 0.15, nib_ours_sb, gd1_color, **sb_kw)
 errpt(ax, x_nibar - 0.15, allrep_ours_ss, gd1_color, **ss_kw)
 errpt(ax, x_nibar + 0.15, allrep_ours_sb, gd1_color, **sb_kw)
-errpt(ax, x_flag, flag_ours, gd1_color, **ss_kw)
+errpt(ax, x_flag, flag_ours, gd1_color, **ss_small_kw)
 # ax.text(x_flag + 0.1, flag_hi + 0.1, "%i-%i%%\nover noise" % sum_flag_q, ha='left', va='bottom', fontsize=11,
 #         color=gd1_color) #<-- this bar isn't 68% like the others
 ax.plot([x_true], [truth_ours], marker='x', lw=1, ms=11, color=gd1_color, ls='none')
-x_div = 0.5*(x_nib + 0.4 + x_nibo - 0.15) #<-- literature | ours
+x_div = 0.5*(x_nib + 0.4 + x_1ep) #<-- literature | ours
 if show_truth_line:
     ax.hlines(truth_ours, x_div, x_true + 0.6, color=gd1_color, lw=1.2, ls=':', zorder=0)
 
@@ -1402,8 +1425,10 @@ ax.text(x_div + 0.12, 0.95, #<-- x in data coords (just right of the divider), y
         ha='left', va='top', fontsize=16,
         color=gd1_color, transform=ax.get_xaxis_transform())
 
-ax.set_xticks([x_jar, x_gia, x_nib, x_nibo, x_nibar, x_flag, x_true])
-ax.set_xticklabels(["Jarvis+26\nthin stream", "Gialluca+21", "Nibauer+26", "Nibauer+26-like\n(DESI noise, 160 stars,\n35 repeats)",
+ax.set_xticks([x_jar, x_gia, x_nib, x_1ep, x_nibo, x_nibar, x_flag, x_true])
+ax.set_xticklabels(["Jarvis+26\nthin stream", "Gialluca+21", "Nibauer+26",
+                    "From Fig. 7\nsingle epoch,\nbinaries included\n(%s noise,\n%i stars)" % ({'desi': 'DESI', 'via': 'Via'}[sum_1ep_survey], n_1ep),
+                    "Nibauer+26-like\n(DESI noise, 160 stars,\n35 repeats)",
                     "Nibauer+26-like\n(%s, all stars\n2 epochs)" % {'desi': 'DESI', 'via': 'Via'}[allrep_row_sum['survey']],
                     "rejecting\nRV variables\n(Via noise, all stars\n2 epochs)", "truth\n(noiseless\nstd)"], fontsize=14)
 ax.tick_params(axis='x', which='both', length=0)
@@ -1412,7 +1437,7 @@ ax.set_ylabel("velocity dispersion [km/s]")
 ax.legend(handles=[plt.Line2D([], [], color='0.3', **{k: v for k, v in ss_kw.items() if k in ('marker', 'ms', 'ls')}),
                    plt.Line2D([], [], color='0.3', mfc='white', mew=2, **{k: v for k, v in sb_kw.items()
                                                                            if k in ('marker', 'ms', 'ls')})],
-          labels=[r"$\sigma_{v_r}$", r"$\sigma_{\rm binary}$"], loc='upper right', fontsize=13,
+          labels=[r"$\sigma_{v_r}$", r"$\sigma_{\rm binary}$"], loc='upper right', fontsize=20,
           bbox_to_anchor=(1, 0.9))
 plt.savefig(plot_path+"dispersion_summary.pdf", dpi=300, bbox_inches='tight')
 
