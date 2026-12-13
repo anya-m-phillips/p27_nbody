@@ -840,7 +840,7 @@ if show_gd1_single_component:
         xx1 = np.asarray(tab['S_1comp'][sel1][:,0])[order1]
         yy1 = np.asarray(tab['S_1comp'][sel1][:,-1])[order1]
         rr1 = np.asarray(tab['Rvir0'][sel1])[order1]
-        style1 = open_scatter(gd1_color) if is_bin else dict(color=gd1_color)
+        style1 = open_scatter(gd1_color) if is_bin else dict(color=gd1_color, edgecolor='k', lw=.5)
         ax1c.plot(xx1, yy1, color=gd1_color, ls=':' if is_bin else '--', zorder=1)
         ax1c.scatter(xx1, yy1, s=size_from_rvir(rr1), marker='s', zorder=3, **style1)
         i15 = np.flatnonzero(rr1 == 1.5)[0] #<-- the rvir0 = 1.5 pc point (index 1 after sorting)
@@ -872,6 +872,28 @@ for wa in (wide_cluster_annot if show_noiseless_binaries_wide else wide_cluster_
 jarvis_texts[axs_ss[2]] = jarvis_texts[axs_ss[2]] + single_comp_texts
 for ax, texts in jarvis_texts.items():
     keep_text_in_axes(ax, texts) #<-- after every limit is final
+
+show_rvir_size_key=True
+rvir_key_y=0.9
+ax = axs_ss[0]
+ax.set_ylim(top=0.39)
+if show_rvir_size_key:
+    # one row of four markers, with "R_vir,0 =" to their left; the two together are centred over the panel.
+    #   the legend has no title slot on the left, so the label is a separate text, placed after measuring both.
+    rvir_handles = [ax.scatter([], [], marker='o', s=size_from_rvir(r), color='0.6', edgecolor='k', lw=1,
+                               label=r'%g pc' % r) for r in rvirs]
+    rvir_leg = ax.legend(handles=rvir_handles, loc='lower left', bbox_to_anchor=(0, rvir_key_y), borderaxespad=0,
+                         fontsize=13, ncol=4, columnspacing=1.0, handletextpad=0.3, frameon=False)
+    rvir_key_txt = ax.text(0, 0, r'$R_{\rm vir,0}=$', transform=ax.transAxes, ha='right', va='center', fontsize=15)
+    fig.canvas.draw()
+    to_axes = ax.transAxes.inverted()
+    lb = rvir_leg.get_window_extent().transformed(to_axes)
+    tb = rvir_key_txt.get_window_extent().transformed(to_axes)
+    x_split = 0.5 - 0.5*(tb.width + lb.width) + tb.width #<-- text's right edge = legend's left edge
+    rvir_leg.set_bbox_to_anchor((x_split, rvir_key_y), transform=ax.transAxes)
+    rvir_key_txt.set_position((x_split, 0.5*(lb.y0 + lb.y1)))
+
+
 # plt.savefig("plots/jarvis_comparison_with_singlecomp_fits.pdf", dpi=300, bbox_inches='tight')
 plt.savefig("plots/jarvis_comparison.pdf", dpi=300, bbox_inches='tight')
 
