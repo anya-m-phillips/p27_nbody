@@ -833,7 +833,8 @@ if __name__=="__main__": #<-- uncomment + tab when i want to run something that 
                 # noise_dict = data_dict['noise']
 
                 phot = data_dict['catalog_photometry'+sfx]
-                cut =  data_dict['cut_for_catalog_photometry'+sfx] #<-- this is unbound & trim_new[_primaries] & nonrem.
+                cut =  data_dict['cut_for_catalog_photometry'+sfx] #<-- this is unbound & trim_new[_primaries] & nonrem (no velocity cut).
+                ontrack = data_dict['ontrack_velocity_'+noise+sfx] #<-- |true v_gsr + this survey's noise draw| < 30 km/s (after noise, as jarvis+26)
                 matched_flag = data_dict['matched_to_catalog_photometry'+sfx]
 
 
@@ -905,7 +906,7 @@ if __name__=="__main__": #<-- uncomment + tab when i want to run something that 
 
 
 
-                use = cut & matched_full & good_pm & good_RV & nonrem #<--- do I ...need nonrem????
+                use = cut & matched_full & good_pm & good_RV & nonrem & ontrack #<--- do I ...need nonrem???? (no: cut has it)
 
 
 

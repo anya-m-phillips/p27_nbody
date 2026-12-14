@@ -321,12 +321,10 @@ def build_data_dict(orbit, prepared, catalog, rng):
     #   gmm.py can pick both the trim and the noise products with one suffix.
     #   CoM goes first so its noise draw on `rng` is the same as before.
     for trim, suffix in [(trim_new, ''), (trim_new_primaries, '_primaries')]:
-        # filtering out bound/trimmed stars so we don't waste good photometry on them idk
-        vgsrs = data_dict['sc_straighter'+suffix]['v_gsr'] #<-- residual about the track; CoM for '', primary RVs for '_primaries'
-        ontrack_velocity = np.abs(vgsrs)<30.0 #<-- consistent w jarvis+26, keep only stars within 30 km/s of the v_gsr stream track. 
-        data_dict['ontrack_velocity'+suffix] = ontrack_velocity
-
-        cut = unbound & trim & nonrem & ontrack_velocity
+        # filtering out bound/trimmed stars so we don't waste good photometry on them idk.
+        #   NO velocity cut here: the |v_gsr| < 30 km/s on-track cut is made on the OBSERVED (noisy) velocities,
+        #   per survey, after the noise draw below (ontrack_velocity_<survey>[_primaries]).
+        cut = unbound & trim & nonrem
         iso_phot_use = {key:iso_phot[key][cut] for key in iso_phot.keys()} #<---- trim it down here maybe. same w distances eventually.
         distances_use = distances[cut]
         phot_cheating, matched_flag = noise.assign_photometry_from_catalog(iso_phot_use,
@@ -351,6 +349,15 @@ def build_data_dict(orbit, prepared, catalog, rng):
         ### THEN get the noise based on fudged stellar population.
         noise_dict_cat, _ = survey_noise(full_phot_dict['mG'], full_phot_dict['mz'], full_phot_dict['log_Teff'], rng)
         data_dict['noise_catalog_photometry'+suffix] = noise_dict_cat
+
+        ### the on-track velocity cut, consistent w jarvis+26: keep only stars whose OBSERVED v_gsr (true residual
+        #   about the track + this survey's single-epoch noise draw) is within 30 km/s of the stream track.
+        #   one mask per survey, since each has its own noise draw. CoM v_gsr for '', the primary's for '_primaries'.
+        #   NaN noise (no error for that survey) -> False.
+        vgsrs = data_dict['sc_straighter'+suffix]['v_gsr']
+        for survey in ['desi', 'via', 'via10hr']:
+            with np.errstate(invalid='ignore'):
+                data_dict['ontrack_velocity_'+survey+suffix] = np.abs(vgsrs + noise_dict_cat['v_gsr_'+survey]) < 30.0
     return data_dict
 
 datapath='/n/netscratch/conroy_lab/Lab/amphillips/p27_data_dicts/' #<-- dump everything in scratch until I figure out how large the files will be all together...

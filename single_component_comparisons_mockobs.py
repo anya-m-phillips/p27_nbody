@@ -66,18 +66,21 @@ def fit_one_component(x, xe, sb=None):
 #   NOISE RESAMPLING of the single-component widths drawn in the Jarvis figure below
 #-------------------------------------------------------#
 # the <survey>_noise_{CoM,binaries} tables' S_1comp are ONE noise realization (the draw saved in the pickles).
-#   here: for each GD-1 rvir0 and both binary treatments, the same stars as gmm.py's `use` for noise=survey
-#   (the selection depends only on the catalog photometry, not on the noise draw), with n_resample fresh noise
-#   draws from the saved 1 sd errors:
+#   here: for each GD-1 rvir0 and both binary treatments, the stars of gmm.py's `use` for noise=survey before its
+#   on-track cut (that part depends only on the catalog photometry), with n_resample fresh noise draws from the
+#   saved 1 sd errors:
 #     v_gsr       ~ N(0, rverr_<survey>)
 #     pm_phi1/2   ~ N(0, pm_err_gaia), -> v_phi1/2 with the CoM distances (as gmm.py)
 #     phi2        ~ N(0, pygaia DR3 position error / sqrt 2 at the catalog mG) (as final_datasets.survey_noise)
+#   then each draw makes its own on-track cut, |observed v_gsr| < 30 km/s (as final_datasets.py does for the saved
+#   draw), so N_fit varies a little between draws (N_pre = before the cut);
 #   and each is fit with one gaussian, x_err = those same errors (phi2: the position error; gmm.py uses 0 there,
 #   ~1e-5 deg, no difference). one diagonal gaussian is separable, so each dimension is fit on its own (1D Powell,
-#   = gmm.py's 4D S_1comp, and more robust). check: the saved draw is refit too (S_1comp_saved) and should match the
-#   table's S_1comp.
+#   = gmm.py's 4D S_1comp, and more robust). check: the saved draw is refit too, with its own on-track cut
+#   (S_1comp_saved, N_fit_saved), and should match the table's S_1comp.
 # output: data/noise_resampling/<survey>_noise_1comp_resampled_n<n_resample>.fits, one row per
-#   (Rvir0, include_binaries, draw): S_1comp / M_1comp (4-vectors in resamp_keys order), N_fit, S_1comp_saved.
+#   (Rvir0, include_binaries, draw): S_1comp / M_1comp (4-vectors in resamp_keys order), N_fit, N_pre,
+#   S_1comp_saved, N_fit_saved.
 #   read by the Jarvis figure below (median and 5-95% over draws). ~1 min.
 from pygaia.errors.astrometric import total_position_uncertainty
 n_resample = 50
@@ -87,8 +90,14 @@ resamp_dir = repo_path+"/data/noise_resampling/"
 resamp_file = resamp_dir+"%s_noise_1comp_resampled_n%i.fits" % (survey, n_resample)
 rerun_resampling = False #<-- True: redo it even if resamp_file exists
 
-def gmm_noisy_selection(dd, survey, sfx):
-    """gmm.py's `use` for noise=survey (cut & matched & good_pm & good_RV & nonrem), full length."""
+vgsr_ontrack_max = 30. #<-- km/s: the on-track cut on the OBSERVED v_gsr, as final_datasets.py / gmm.py (Jarvis+26)
+
+def gmm_noisy_selection(dd, survey, sfx, ontrack=True):
+    """
+    gmm.py's `use` for noise=survey (cut & matched & good_pm & good_RV & nonrem & ontrack), full length.
+    ontrack=False leaves out the on-track cut, which depends on the noise draw (the saved draw's is
+    ontrack_velocity_<survey><sfx>): the pre-noise selection, to which each fresh draw applies its own cut.
+    """
     N_all = len(dd['unbound'])
     nd = dd['noise_catalog_photometry'+sfx]
     mG = dd['catalog_photometry'+sfx]['mG']
@@ -103,7 +112,10 @@ def gmm_noisy_selection(dd, survey, sfx):
         good_RV = top_N_jarvis & (rverr_all < 10.)
     else:
         good_RV = rverr_all < 5.
-    return cut & matched & good_pm & good_RV & dd['nonrem']
+    use = cut & matched & good_pm & good_RV & dd['nonrem']
+    if ontrack:
+        use = use & dd['ontrack_velocity_'+survey+sfx]
+    return use
 
 def fit_widths_separable(x, xe):
     """one gaussian per column (fit_one_component in 1D); returns mu, sigma (K-vectors)."""
@@ -120,11 +132,11 @@ if rerun_resampling or not os.path.exists(resamp_file):
         mas_yr_to_rad_s = (1*u.mas/u.yr).to(u.radian/u.s).value
         for include_binaries in [False, True]:
             sfx = '_primaries' if include_binaries else ''
-            use = gmm_noisy_selection(dd, survey, sfx)
+            use = gmm_noisy_selection(dd, survey, sfx, ontrack=False) #<-- pre-noise; the on-track cut is per draw
+            use_saved = gmm_noisy_selection(dd, survey, sfx)[use]     #<-- gmm.py's sample = the saved draw's on-track cut
             sc = dd['sc_straighter'+sfx]
             nd = dd['noise_catalog_photometry'+sfx]
             x_true = np.column_stack([sc[k][use] for k in resamp_keys])
-            n_fit = int(use.sum())
 
             # 1 sd errors, (n_fit, 4) in resamp_keys order
             pos_err_deg = ((total_position_uncertainty(dd['catalog_photometry'+sfx]['mG'][use], 'dr3') / np.sqrt(2))
@@ -140,23 +152,31 @@ if rerun_resampling or not os.path.exists(resamp_file):
                                      dist_km[use] * nd['pm_phi1'][use] * mas_yr_to_rad_s,
                                      dist_km[use] * nd['pm_phi2'][use] * mas_yr_to_rad_s,
                                      nd['v_gsr_'+survey][use]])
-            _, sig_saved = fit_widths_separable(x_true + saved, xe)
+            x_saved = x_true + saved
+            if not np.array_equal(use_saved, np.abs(x_saved[:, -1]) < vgsr_ontrack_max):
+                raise ValueError("gd1 %.2f %s: saved on-track mask doesn't match |v_gsr + noise| < %g"
+                                 % (rvir, sfx, vgsr_ontrack_max))
+            _, sig_saved = fit_widths_separable(x_saved[use_saved], xe[use_saved])
+            n_fit_saved = int(use_saved.sum())
 
             rng_rs = np.random.default_rng([resamp_seed, rvir_index, int(include_binaries)])
             for d in tqdm(range(n_resample), desc='%.2f pc, %s' % (rvir, 'binaries' if include_binaries else 'CoM')):
                 x_obs = x_true + rng_rs.normal(0., xe) #<-- fresh draw in every dimension (phi2, v_phi1, v_phi2, v_gsr)
-                mu_d, sig_d = fit_widths_separable(x_obs, xe)
+                keep = np.abs(x_obs[:, -1]) < vgsr_ontrack_max #<-- this draw's own on-track cut on the observed v_gsr
+                mu_d, sig_d = fit_widths_separable(x_obs[keep], xe[keep])
                 resamp_rows.append({'orbit': 'gd1', 'Rvir0': rvir, 'include_binaries': include_binaries,
-                                    'draw': d, 'N_fit': n_fit, 'M_1comp': mu_d, 'S_1comp': sig_d,
-                                    'S_1comp_saved': sig_saved})
+                                    'draw': d, 'N_fit': int(keep.sum()), 'N_pre': len(keep), 'M_1comp': mu_d,
+                                    'S_1comp': sig_d, 'S_1comp_saved': sig_saved, 'N_fit_saved': n_fit_saved})
     t_rs = Table(rows=resamp_rows)
     t_rs.meta['KEYS'] = ','.join(resamp_keys)
     t_rs.meta['SURVEY'] = survey
     t_rs.meta['NDRAW'] = n_resample
     t_rs.meta['SEED'] = resamp_seed
     t_rs.meta['SAMPLE'] = 'gmm.py noise=%s use mask, CoM (sfx="") or binaries (sfx="_primaries")' % survey
+    t_rs.meta['VONTRACK'] = vgsr_ontrack_max
     t_rs.meta['COMMENTS'] = ['fresh noise draws from the saved 1 sd errors; one gaussian per dimension with x_err',
-                             'phi2 error = pygaia DR3 position error / sqrt 2 at the catalog mG']
+                             'phi2 error = pygaia DR3 position error / sqrt 2 at the catalog mG',
+                             'on-track cut |observed v_gsr| < VONTRACK applied per draw: N_pre stars before, N_fit after']
     t_rs.write(resamp_file, overwrite=True)
     print("wrote", resamp_file)
 
@@ -176,9 +196,11 @@ for include_binaries in [False, True]:
     for k, r in enumerate(rr):
         row = t_rs[(t_rs['include_binaries'] == include_binaries) & (t_rs['Rvir0'] == r)][0]
         S_tab = t_chk['S_1comp'][np.isclose(t_chk['Rvir0'], r)][0]
-        print("%-8s %.2f pc N=%i | phi2: table %.4f, saved refit %.4f, resampled %.4f [%.4f, %.4f] | "
+        n_draw = t_rs['N_fit'][(t_rs['include_binaries'] == include_binaries) & (t_rs['Rvir0'] == r)]
+        print("%-8s %.2f pc N=%i (saved draw; %i-%i over draws, of %i) | phi2: table %.4f, saved refit %.4f, resampled %.4f [%.4f, %.4f] | "
               "v_gsr: table %.3f, saved refit %.3f, resampled %.3f [%.3f, %.3f]"
-              % ('binaries' if include_binaries else 'CoM', r, row['N_fit'], S_tab[0], row['S_1comp_saved'][0],
+              % ('binaries' if include_binaries else 'CoM', r, row['N_fit_saved'], n_draw.min(), n_draw.max(), row['N_pre'],
+                 S_tab[0], row['S_1comp_saved'][0],
                  med[k, 0], lo[k, 0], hi[k, 0], S_tab[-1], row['S_1comp_saved'][-1], med[k, -1], lo[k, -1], hi[k, -1]))
 
 # %%

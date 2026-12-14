@@ -235,7 +235,7 @@ for ii, orbit in enumerate(tqdm(orbits)): #<--- this i can do later i think.
             good_RV = rverr<5.0 #km/s #<--- pretty happy with how this mag distribution comes out...
 
 
-        use = cut & matched_full & good_pm & good_RV #& nonrem
+        use = cut & matched_full & good_pm & good_RV & data_dict['ontrack_velocity_'+noise+sfx] #& nonrem
     else:
         use = trim_new & unbound
     med_distances.append(np.median(distances[use]))
@@ -956,7 +956,7 @@ def gmm_selection(data_dict, noise=None, include_binaries=False):
         top_N_jarvis[np.argsort(phot['mG'])[:N_jarvis]] = True #<-- nans sort to the end
         good_RV = top_N_jarvis & (rverr<10.) #km/s
 
-    use = cut & matched_full & good_pm & good_RV & nonrem
+    use = cut & matched_full & good_pm & good_RV & nonrem & data_dict['ontrack_velocity_'+noise+sfx] #<-- on-track cut on the noisy v_gsr
     return use, sc_straighter, noise_dict
 
 

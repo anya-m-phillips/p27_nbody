@@ -84,7 +84,7 @@ def gmm_selection(data_dict, noise=None, include_binaries=False):
         top_N_jarvis[np.argsort(phot['mG'])[:N_jarvis]] = True #<-- nans sort to the end
         good_RV = top_N_jarvis & (rverr<10.) #km/s
 
-    use = cut & matched_full & good_pm & good_RV & nonrem
+    use = cut & matched_full & good_pm & good_RV & nonrem & data_dict['ontrack_velocity_'+noise+sfx] #<-- on-track cut on the noisy v_gsr
     return use, sc_straighter, noise_dict
 
 

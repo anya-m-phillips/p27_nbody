@@ -246,7 +246,8 @@ def load_present_day_binaries(dd, rvir, orbit='gd1', stellar_pop='hm', copies=ra
 #
 # which stars: the catalog-matched stars of the binaries case (cut_for_catalog_photometry_primaries &
 #   matched_to_catalog_photometry_primaries), i.e. the progenitor (2 rtid) and remnants removed, and the
-#   1-99 percentile trim + |v_gsr,primary| < 30 km/s outlier cuts applied. NO error-based quality cuts:
+#   1-99 percentile trim (trim_new_primaries, on the noiseless coords) applied. NO velocity cut (no |v_gsr| < 30
+#   km/s: Jake makes his own, Nibauer+26-like, on these velocities) and NO error-based quality cuts:
 #     'via':  every matched star = the length of the Bonaca & Price-Whelan catalog (1578 for GD-1). the
 #             stars whose Via error is NaN (log_Teff outside the colour-Teff fit, 1 for GD-1) are kept,
 #             with NaN vr_k and vr_k_err.
@@ -260,10 +261,12 @@ def load_present_day_binaries(dd, rvir, orbit='gd1', stellar_pop='hm', copies=ra
 # positions: phi1 and the luminous component's phi2, plus the saved Gaia DR3 position noise draw
 #   (noise_catalog_photometry_primaries), with err = pygaia's total position uncertainty / sqrt 2, as in
 #   final_datasets.survey_noise.
-# phi2 and vr_k are RESIDUALS about our stream track (orbit + degree-5 polynomial straightening, as fit by
-#   gmm.py); phi2_track / vr_track are that track at each star's phi1, so phi2 + phi2_track and
-#   vr_k + vr_track are the absolute GD1Koposov10 phi2 and v_gsr (reflex-corrected) of the system's CoM track.
-#   phi1 is absolute.
+# proper motions: the CoM pm_phi1 (= pm_phi1 cos phi2) and pm_phi2 plus the saved Gaia DR3 PM noise draw (same
+#   dict), with err = pygaia's total proper motion uncertainty / sqrt 2 (pm_err_gaia), one Gaia epoch.
+# phi2, pm_phi1, pm_phi2 and vr_k are RESIDUALS about our stream track (orbit + degree-5 polynomial
+#   straightening, as fit by gmm.py); the *_track columns are that track at each star's phi1, so e.g.
+#   phi2 + phi2_track and vr_k + vr_track are the absolute GD1Koposov10 phi2 and v_gsr (reflex-corrected) of
+#   the system's CoM track (PMs reflex-corrected too). phi1 is absolute.
 rebuild_jake_catalogs = False #<-- True: rebuild for_jake/ + data/for_jake_truth/ (~40 s)
 
 jake_surveys = ['desi', 'via']
@@ -300,6 +303,7 @@ def jake_catalog(dd, survey, orb_params_all, rng):
 
     rverr = nd['rverr_'+survey][idx]
     pos_err = ((total_position_uncertainty(mG[idx], 'dr3') / np.sqrt(2)) * u.microarcsecond).to(u.deg).value
+    pm_err = (nd['pm_err_gaia'][idx] * u.microarcsecond/u.yr).to(u.mas/u.yr).value #<-- pygaia total PM error / sqrt 2
 
     # epoch times [yr] and noiseless velocities (residuals about the track)
     t_yr = np.column_stack([rng.normal(m, s, size=N) if s > 0 else np.full(N, m) for m, s in jake_epochs_yr])
@@ -311,12 +315,18 @@ def jake_catalog(dd, survey, orb_params_all, rng):
     # track at each star's phi1 = absolute (CoM) - residual
     phi2_track = coords_obs.phi2.deg[idx] - sc_com['phi2'][idx]
     vr_track = coords_obs.radial_velocity.to(u.km/u.s).value[idx] - sc_com['v_gsr'][idx]
+    pm1_track = coords_obs.pm_phi1_cosphi2.to(u.mas/u.yr).value[idx] - sc_com['pm_phi1'][idx]
+    pm2_track = coords_obs.pm_phi2.to(u.mas/u.yr).value[idx] - sc_com['pm_phi2'][idx]
 
     cat = Table()
     cat['phi1'] = (sc_com['phi1'][idx] + nd['phi1'][idx]) * u.deg
     cat['phi1_err'] = pos_err * u.deg
     cat['phi2'] = (sc_pri['phi2'][idx] + nd['phi2'][idx]) * u.deg
     cat['phi2_err'] = pos_err * u.deg
+    cat['pm_phi1'] = (sc_com['pm_phi1'][idx] + nd['pm_phi1'][idx]) * u.mas/u.yr #<-- pm_phi1 cos(phi2), CoM
+    cat['pm_phi1_err'] = pm_err * u.mas/u.yr
+    cat['pm_phi2'] = (sc_com['pm_phi2'][idx] + nd['pm_phi2'][idx]) * u.mas/u.yr
+    cat['pm_phi2_err'] = pm_err * u.mas/u.yr
     for k in range(len(jake_epochs_yr)):
         cat['vr_%i' % k] = v_obs[:, k] * u.km/u.s
         cat['vr_%i_err' % k] = rverr * u.km/u.s
@@ -324,11 +334,15 @@ def jake_catalog(dd, survey, orb_params_all, rng):
         cat['t_%i' % k] = t_yr[:, k] * u.yr
     cat['phi2_track'] = phi2_track * u.deg
     cat['vr_track'] = vr_track * u.km/u.s
+    cat['pm_phi1_track'] = pm1_track * u.mas/u.yr
+    cat['pm_phi2_track'] = pm2_track * u.mas/u.yr
 
     truth = Table()
     truth['phi1'] = cat['phi1']
     truth['is_binary'] = b
     truth['phi2_true'] = sc_pri['phi2'][idx] * u.deg
+    truth['pm_phi1_true'] = sc_com['pm_phi1'][idx] * u.mas/u.yr
+    truth['pm_phi2_true'] = sc_com['pm_phi2'][idx] * u.mas/u.yr
     truth['v_com'] = v_com * u.km/u.s
     for k in range(len(jake_epochs_yr)):
         truth['v_true_%i' % k] = v_true[:, k] * u.km/u.s
@@ -354,9 +368,9 @@ if rebuild_jake_catalogs:
                                'NEPOCH': len(jake_epochs_yr), 'SEED': jake_seed})
             for k, (m, s) in enumerate(jake_epochs_yr):
                 cat.meta['T%iMEAN' % k], cat.meta['T%iSD' % k] = m, s
-            cat.meta['COMMENTS'] = ['phi2, vr_k: residuals about the stream track; add phi2_track, vr_track for absolute',
-                                    'phi1, phi2 in the GD1Koposov10 frame; vr = reflex-corrected v_gsr',
-                                    'noise included; no error-based quality cuts']
+            cat.meta['COMMENTS'] = ['phi2, pm_phi1, pm_phi2, vr_k: residuals about the stream track; add the *_track columns for absolute',
+                                    'phi1, phi2 in the GD1Koposov10 frame; vr = reflex-corrected v_gsr; PMs reflex-corrected, pm_phi1 = pm_phi1 cos(phi2)',
+                                    'noise included (Gaia DR3 positions and PMs from pygaia); no velocity cuts; no error-based quality cuts']
             fname = "rvir0%g_%s" % (rvir, survey_j)
             cat.write(jake_path+fname+".fits", overwrite=True)
             truth.write(jake_truth_path+fname+"_truth.fits", overwrite=True)
@@ -879,11 +893,12 @@ def load_mock_sample(rvir, survey=scan_survey, multi_epoch=multi_epoch, rng=None
     nd = dd['noise_catalog_photometry_primaries']
 
     ### the nominal selection, exactly as gmm.py's `use` for noise=survey:
-    #   cut & matched & good_pm & good_RV & nonrem, with good_RV =
+    #   cut & matched & good_pm & good_RV & nonrem & ontrack, with good_RV =
     #     'desi':           (N_jarvis brightest in catalog mG, NaNs last) & rverr_desi < 10
     #     'via':            rverr_via < 5 (NaN rverr, i.e. NaN log_Teff, fails it)
+    #   and ontrack = |primary v_gsr + the SAVED single-epoch noise draw| < 30 km/s (ontrack_velocity_<survey>_primaries).
     #   matched_p is inside cut_for_catalog_photometry_primaries (unbound & trim_new_primaries
-    #   & nonrem & |v_gsr| < 30), so the cut/nonrem terms are already implied.
+    #   & nonrem, no velocity cut), so the cut/nonrem terms are already implied.
     if survey not in ('desi', 'via'):
         raise ValueError("survey must be 'desi' or 'via', got %r" % (survey,))
     rverr_all = nd['rverr_'+survey]
@@ -894,7 +909,7 @@ def load_mock_sample(rvir, survey=scan_survey, multi_epoch=multi_epoch, rng=None
         good_RV = top_N_jarvis & (rverr_all < 10.)
     else:
         good_RV = rverr_all < 5.
-    use = cut_p & matched_p & good_pm & good_RV & dd['nonrem']
+    use = cut_p & matched_p & good_pm & good_RV & dd['nonrem'] & dd['ontrack_velocity_'+survey+'_primaries']
     idx = np.flatnonzero(use)
     idx = idx[np.argsort(mG[idx])] #<-- brightest first (order doesn't matter to the fits)
     x_err = measurement_errors(nd, survey, distances, exp_keys)[idx]
@@ -1514,7 +1529,7 @@ def gmm_selection(data_dict, noise=None, include_binaries=False):
         top_N_jarvis[np.argsort(phot['mG'])[:N_jarvis]] = True #<-- nans sort to the end
         good_RV = top_N_jarvis & (rverr<10.) #km/s
 
-    use = cut & matched_full & good_pm & good_RV & nonrem
+    use = cut & matched_full & good_pm & good_RV & nonrem & data_dict['ontrack_velocity_'+noise+sfx] #<-- on-track cut on the noisy v_gsr
     return use, sc_straighter, noise_dict
 
 
