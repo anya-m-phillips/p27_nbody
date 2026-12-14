@@ -115,7 +115,7 @@ grid_info = paf.extended_grid_info(scratch=False)
 lm_colors, hm_colors, simcolors = paf.define_simcolors()
 reordered_colors = hm_colors[:-1] + lm_colors[::-1]
 cc = reordered_colors[:-1]
-ccc = cc[1:]
+ccc = cc[1:][::-1] #<-- reversed: first orbit in the ordering gets the dark teal, last the red
 prog_tab = Table.read(repo_path+'/data/FINAL_ics_nolmc.csv')
 
 # ordering decided here. 
@@ -376,7 +376,7 @@ if order_by=='peri':
 if order_by=='orbphase':
     reordered = np.argsort(orbital_phases)
 
-ccc = cc[1:]
+ccc = cc[1:][::-1] #<-- same (reversed) palette as at the top
 nrows = 2 if varied_orbits else 3 #<-- the one-component fit row is only in the 'gd1' version
 fig, axs = plt.subplots(nrows,3,figsize=[21,7*nrows])
 
@@ -1070,7 +1070,6 @@ cocoon_cmap = LinearSegmentedColormap.from_list('cocoon_cmap', c_labels)
 
 rvir0s = [0.75, 1.5, 3.0, 6.0]
 
-fig, ax = plt.subplots()
 
 # for ii, orbit in enumerate(tqdm(orbits[reordered])): #<--- this i can do later i think. 
 
@@ -1098,7 +1097,6 @@ for rvir in rvir0s:
         1-row['f_cocoon'][0], row['f_cocoon'][0]
     ])
 
-    print(sigmas_fit[-1])
 
     ##### let's open all of the dictionaries also to get like a median distance. use the most diffuse guy.
     filename = datapath+"%s_%.2f.pickle"%(orbit, rvir) #<-- go for the 
@@ -1156,14 +1154,8 @@ for rvir in rvir0s:
     nbin_c = len(p_cocoon_binaries[(p_cocoon_binaries>0.5) & (~np.isnan(p_cocoon_binaries))])
     nbin_ts = len(p_cocoon_binaries[(p_cocoon_binaries<0.5) & (~np.isnan(p_cocoon_binaries))])
 
-
-
-    print(orbit)
     fbin_ts = nbin_ts / n_ts
     fbin_c = nbin_c / n_c
-    print("\tthin component binary fraction: ", nbin_ts / n_ts)
-    print("\twide component binary fraction: ", nbin_c / n_c)
-    print("\tbound fbin", fbin_bound)
 
 
     p_ts, P_ts = paf.Prob_of_frac(nbin_ts, n_ts)
@@ -1188,54 +1180,10 @@ for rvir in rvir0s:
 
 xx_fbin = x_axis_values(rvir0s) #<-- same x-axis as the summary figure (follows x_is_density)
 cocoon_fbin_color = "#EE9998"
-ax.errorbar(xx_fbin, fbins_c, yerr=[fbls_c, fbus_c], label='wide component', capsize=3, marker='o',
-            color=cocoon_fbin_color, ls='-',
-            markerfacecolor=mcolors.to_rgba(cocoon_fbin_color, 0.7), markeredgecolor=mcolors.to_rgba('k', 0.7))
-ax.errorbar(xx_fbin, fbins_ts, yerr=[fbls_ts, fbus_ts], label='thin component', capsize=3, marker='o',
-            color=gd1_color, ls='-', markeredgecolor='k')
-ax.set_xlabel(x_label)
-if x_is_density:
-    ax.set_xscale('log')
-    ax.set_xticks(density_fracs)
-    ax.set_xticklabels(['1']+[r'$2^{%d}$'%round(np.log2(d)) for d in density_fracs[1:]])
-    ax.invert_xaxis() # densest (rho/rho_0 = 1) on the left, as the smallest Rvir0 is
-else:
-    ax.set_xticks([.75, 1.5, 3., 6.])
-ax.minorticks_off() #<-- after set_xscale, which turns the log minor ticks back on
 
-### pink labels with arrows (solid for the thin component, dashed for the wide component, like the curves).
-### both point at the midpoint of the segment between the middle two points (indices 1 and 2) of each curve;
-### wide label above-left of the arrow tip, thin label below-right. each is coloured like its curve.
-i_lo, i_hi = 1, 2
-# on the log density axis the segment is straight in log x, so its midpoint is at the geometric mean in x
-x_mid = np.sqrt(xx_fbin[i_lo]*xx_fbin[i_hi]) if x_is_density else 0.5*(xx_fbin[i_lo]+xx_fbin[i_hi])
-y_mid_c = 0.5*(fbins_c[i_lo]+fbins_c[i_hi])
-y_mid_ts = 0.5*(fbins_ts[i_lo]+fbins_ts[i_hi])
-# (label, arrow tip y, arrow linestyle, text offset from the tip [points], ha, va, color -- same as its curve)
-for text, y_mid, ls, offset, ha, va, annot_color in [('wide component', y_mid_c, '-', (-50, 70), 'right', 'bottom', cocoon_fbin_color),
-                                                     ('thin component', y_mid_ts, '-', (50, -35), 'left', 'top', gd1_color)]:
-    ax.annotate(text, xy=(x_mid, y_mid), xycoords='data',
-                xytext=offset, textcoords='offset points', #<-- text position relative to the arrow tip [points]
-                ha=ha, va=va, color=annot_color, fontsize=20,
-                arrowprops=dict(arrowstyle='->', color=annot_color, lw=1.5, ls=ls, shrinkA=2, shrinkB=6))
-ax.set_ylabel(r'$f_{\rm bin}$')
-# ax.set_title(orbit)
-ax.set_ylim(bottom=0, top=0.29)
-# ax.legend(loc='lower right')
-l = [0,0.4]
-# ax.set_xlim(l)
-# ax.set_ylim(l)
-# ax.plot(l,l, c='k', lw=1)
-# ax.set_xlabel(r'$f_{\rm bin, ts}$')
-# ax.set_ylabel(r'$f_{\rm bin, c}$')
-# ax.set_title(r'$R_{\rm vir, 0}=%.2f$'%rvir)
 fbin0 = 0.21606940165396465 # from initial condition generation output. 
-ax.axhline(fbin0, c='k', ls=':', lw=1)
-ax.text(1, fbin0+0.001, r"$f_{\rm bin, 0}$", ha='left', va='bottom', fontsize=18)
 
 
-plt.savefig("plots/gd1_binary_fractions.pdf", dpi=300, bbox_inches='tight')
-# %%
 #-----------------------------------------------------#
 #   mean Gaia G of the catalog-matched stars in the   #
 #   thin vs wide component                            #
@@ -1283,55 +1231,7 @@ for rvir in rvir0s:
     print(orbit, rvir, "\tthin component: <G> = %.2f +- %.2f (N = %d)"%(mG_mean_ts[-1], mG_err_ts[-1], mG_n_ts[-1]),
           "\twide component: <G> = %.2f +- %.2f (N = %d)"%(mG_mean_c[-1], mG_err_c[-1], mG_n_c[-1]))
 
-fig, ax = plt.subplots()
-xx_mG = x_axis_values(rvir0s) #<-- same x-axis as the summary figure (follows x_is_density)
-ax.errorbar(xx_mG, mG_mean_c, yerr=mG_err_c, label='wide component', capsize=5, marker='o',
-            color=cocoon_fbin_color, ls='-',
-            markerfacecolor=mcolors.to_rgba(cocoon_fbin_color, 0.7), markeredgecolor=mcolors.to_rgba('k', 0.7))
-ax.errorbar(xx_mG, mG_mean_ts, yerr=mG_err_ts, label='thin component', capsize=3, marker='o',
-            color=gd1_color, ls='-', markeredgecolor='k')
-ax.set_xlabel(x_label)
-if x_is_density:
-    ax.set_xscale('log')
-    ax.set_xticks(density_fracs)
-    ax.set_xticklabels(['1']+[r'$2^{%d}$'%round(np.log2(d)) for d in density_fracs[1:]])
-    ax.invert_xaxis() # densest (rho/rho_0 = 1) on the left, as the smallest Rvir0 is
-else:
-    ax.set_xticks([.75, 1.5, 3., 6.])
-ax.minorticks_off() #<-- after set_xscale, which turns the log minor ticks back on
-ax.invert_yaxis() #<-- magnitudes: brighter is up
 
-### labels with arrows, as in the binary fraction cell: each points at the midpoint of the segment between the
-### middle two points of its curve, wide label above-left of the tip, thin label below-right.
-i_lo, i_hi = 1, 2
-x_mid = np.sqrt(xx_mG[i_lo]*xx_mG[i_hi]) if x_is_density else 0.5*(xx_mG[i_lo]+xx_mG[i_hi])
-y_mid_c = 0.5*(mG_mean_c[i_lo]+mG_mean_c[i_hi])
-y_mid_ts = 0.5*(mG_mean_ts[i_lo]+mG_mean_ts[i_hi])
-# (label, arrow tip y, arrow linestyle, text offset from the tip [points], ha, va, color -- same as its curve)
-for text, y_mid, ls, offset, ha, va, annot_color in [('wide component', y_mid_c, '-', (50, 70), 'right', 'bottom', cocoon_fbin_color),
-                                                     ('thin component', y_mid_ts, '-', (25, -70), 'left', 'top', gd1_color)]:
-    ax.annotate(text, xy=(x_mid, y_mid), xycoords='data',
-                xytext=offset, textcoords='offset points', #<-- text position relative to the arrow tip [points]
-                ha=ha, va=va, color=annot_color, fontsize=20,
-                arrowprops=dict(arrowstyle='->', color=annot_color, lw=1.5, ls=ls, shrinkA=2, shrinkB=6))
-ax.set_ylabel(r'$\langle G \rangle$')
-
-plt.savefig("plots/gd1_mean_G.pdf", dpi=300, bbox_inches='tight')
-# %%
-#-----------------------------------------------------#
-#   log mean system mass in thin vs wide component    #
-#-----------------------------------------------------#
-### same membership as the two cells above. "system" mass = data_dict['CoM']['mass']: one row per system, and a
-### binary's row is the combined (present-day) mass of both components (checked: == p1 + p2 from the companions dict).
-### toggle which stars go into the mean:
-###   'matched' -> only the catalog-matched stars, as in the <G> plot above (remnants already excluded by the catalog cut)
-###   'fitted'  -> every star the fit was made on (unbound & trim_new), remnants included
-### and toggle which average is plotted:
-###   'mean_log' -> <log10 M_sys> (log of the geometric mean), error bar = standard error of the mean of log10 M_sys.
-###                 the same treatment as <G> above (G is already a log quantity); a typical system, not pulled up
-###                 much by a few heavy systems/remnants.
-###   'log_mean' -> log10 <M_sys>, error bar = standard error of the mean in M_sys, propagated to log10 to first order
-###                 (sigma_log = SEM / (<M> ln 10)). dominated by the heavy tail; the original version (5 Nov).
 mass_sample = 'fitted' # 'matched' or 'fitted'
 assert mass_sample in ['matched', 'fitted'], mass_sample
 mass_stat = 'mean_log' #'mean_log' # 'mean_log' or 'log_mean'
@@ -1386,42 +1286,7 @@ for rvir in rvir0s:
             sem_m = np.std(m, ddof=1)/np.sqrt(len(m))
             logs.append(np.log10(mean_m))
             errs.append(sem_m/(mean_m*np.log(10)))
-    print(orbit, rvir, mass_sample, mass_stat, "\tthin component: %.3f +- %.3f"%(logM_ts[-1], logM_err_ts[-1]),
-          "\twide component:%.3f +- %.3f"%(logM_c[-1], logM_err_c[-1]))
-
-fig, ax = plt.subplots()
-xx_M = x_axis_values(rvir0s) #<-- same x-axis as the summary figure (follows x_is_density)
-ax.errorbar(xx_M, logM_c, yerr=logM_err_c, label='wide component', capsize=5, marker='o',
-            color=cocoon_fbin_color, ls='-',
-            markerfacecolor=mcolors.to_rgba(cocoon_fbin_color, 0.7), markeredgecolor=mcolors.to_rgba('k', 0.7))
-ax.errorbar(xx_M, logM_ts, yerr=logM_err_ts, label='thin component', capsize=3, marker='o',
-            color=gd1_color, ls='-', markeredgecolor='k')
-ax.set_xlabel(x_label)
-if x_is_density:
-    ax.set_xscale('log')
-    ax.set_xticks(density_fracs)
-    ax.set_xticklabels(['1']+[r'$2^{%d}$'%round(np.log2(d)) for d in density_fracs[1:]])
-    ax.invert_xaxis() # densest (rho/rho_0 = 1) on the left, as the smallest Rvir0 is
-else:
-    ax.set_xticks([.75, 1.5, 3., 6.])
-ax.minorticks_off() #<-- after set_xscale, which turns the log minor ticks back on
-
-### labels with arrows, as in the cells above
-i_lo, i_hi = 1, 2
-x_mid = np.sqrt(xx_M[i_lo]*xx_M[i_hi]) if x_is_density else 0.5*(xx_M[i_lo]+xx_M[i_hi])
-y_mid_c = 0.5*(logM_c[i_lo]+logM_c[i_hi])
-y_mid_ts = 0.5*(logM_ts[i_lo]+logM_ts[i_hi])
-# (label, arrow tip y, arrow linestyle, text offset from the tip [points], ha, va, color -- same as its curve)
-for text, y_mid, ls, offset, ha, va, annot_color in [('wide component', y_mid_c, '-', (-30, -70.), 'center', 'top', cocoon_fbin_color),
-                                                     ('thin component', y_mid_ts, '-', (-30., 70), 'center', 'top', gd1_color)]:
-    ax.annotate(text, xy=(x_mid, y_mid), xycoords='data',
-                xytext=offset, textcoords='offset points', #<-- text position relative to the arrow tip [points]
-                ha=ha, va=va, color=annot_color, fontsize=20,
-                arrowprops=dict(arrowstyle='->', color=annot_color, lw=1.5, ls=ls, shrinkA=2, shrinkB=6))
-ax.set_ylabel(logM_ylabel)
-
-plt.savefig("plots/gd1_mean_system_mass_"+mass_sample+mass_stat_tag+".pdf", dpi=300, bbox_inches='tight')
-# %%
+  # %%
 # now actually ONE MORE, which is all three of the above panels together in subplots.
 # i would like msys on the left, fbin in the center, and mean mag on the right.
 #-----------------------------------------------------#
@@ -1518,7 +1383,7 @@ mGphot_brightsort = np.sort(phot['mG'][alive])
 
 # ax = axs[0]
 ax.scatter(ttgd1['bp_rp'][mGphot_cat_argsort][:N_jarvis], 
-           ttgd1['phot_g_mean_mag'][mGphot_cat_argsort][:N_jarvis], c=ccc[-2],
+           ttgd1['phot_g_mean_mag'][mGphot_cat_argsort][:N_jarvis], c=gd1_color,
            label='brightest stars\nin catalog', zorder=1, rasterized=True)
 ax.scatter(phot['BP_RP'][alive][mgPhot_argsort][:N_jarvis],
            phot['mG'][alive][mgPhot_argsort][:N_jarvis], c='0.2', 
@@ -1573,12 +1438,11 @@ ax.set_ylabel(r'$\sigma_v~[\rm km~s^{-1}]$')
 #--------------------------------------------------------#
 
 # %%
-c_labels = ["#FBBA72","#F5AE66","#EFA15A","#E9944E","#E38741","#DD7A35","#D76D29","#D1601D","#CA5310"]
 noise = None #<-- None, 'via', 'via10hr', 'desi'
 include_binaries = False
 case_name = case_label(noise, include_binaries) #<-- e.g. desi_noise_CoM; can't disagree with the flags any more
 tt = Table.read(table_path+case_name+".fits", format="fits")
-c_labels = ["#E84856", "#F6D4BA"]
+c_labels = ["#F6D4BA", gd1_color]
 # c_labels = ['orange','white','midnightblue']
 cocoon_cmap = LinearSegmentedColormap.from_list('cocoon_cmap', c_labels)
 # cocoon_cmap = cm.get_sub_cmap(cm.bubblegum, 0.4,1.).reversed()

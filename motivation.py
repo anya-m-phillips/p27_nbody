@@ -75,7 +75,7 @@ grid_info = paf.extended_grid_info(scratch=False)
 lm_colors, hm_colors, simcolors = paf.define_simcolors()
 reordered_colors = hm_colors[:-1] + lm_colors[::-1]
 cc = reordered_colors[:-1]
-ccc = cc[1:]
+ccc = cc[1:][::-1] #<-- reversed, as in results.py
 prog_tab = Table.read(repo_path+'/data/FINAL_ics_nolmc.csv')
 
 # ordering decided here. 

@@ -208,7 +208,7 @@ def gd1_color_from_results():
     phase, (r_now - r_peri)/(r_apo - r_peri). same orbit integration, so the colour matches.
     """
     lm_colors, hm_colors, _ = paf.define_simcolors()
-    ccc = (hm_colors[:-1] + lm_colors[::-1])[:-1][1:]
+    ccc = (hm_colors[:-1] + lm_colors[::-1])[:-1][1:][::-1] #<-- reversed, as in results.py
     prog_tab = Table.read(repo_path+'/data/FINAL_ics_nolmc.csv')
     orbits = np.array(['gd1','aau','pa5','jet','c19'])
     phases = []

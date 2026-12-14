@@ -82,7 +82,7 @@ def gd1_color_from_results():
     phase, (r_now - r_peri)/(r_apo - r_peri). same orbit integration, so the colour matches.
     """
     lm_colors, hm_colors, _ = paf.define_simcolors()
-    ccc = (hm_colors[:-1] + lm_colors[::-1])[:-1][1:]
+    ccc = (hm_colors[:-1] + lm_colors[::-1])[:-1][1:][::-1] #<-- reversed, as in results.py
     prog_tab = Table.read(repo_path+'/data/FINAL_ics_nolmc.csv')
     orbits = np.array(['gd1','aau','pa5','jet','c19'])
     phases = []
@@ -1412,7 +1412,8 @@ errpt(ax, x_flag, flag_ours, gd1_color, **ss_small_kw)
 ax.plot([x_true], [truth_ours], marker='x', lw=1, ms=11, color=gd1_color, ls='none')
 x_div = 0.5*(x_nib + 0.4 + x_1ep) #<-- literature | ours
 if show_truth_line:
-    ax.hlines(truth_ours, x_div, x_true + 0.6, color=gd1_color, lw=1.2, ls=':', zorder=0)
+    ax.axhline(truth_ours, 
+               color=gd1_color, lw=1.2, ls=':', zorder=0)
 
 ax.axvline(x_div, color='0.6', lw=1, ls='--')
 ax.set_xlim(x_jar - 0.6, x_true + 0.6)
@@ -1439,6 +1440,9 @@ ax.legend(handles=[plt.Line2D([], [], color='0.3', **{k: v for k, v in ss_kw.ite
                                                                            if k in ('marker', 'ms', 'ls')})],
           labels=[r"$\sigma_{v_r}$", r"$\sigma_{\rm binary}$"], loc='upper right', fontsize=20,
           bbox_to_anchor=(1, 0.9))
+
+
+ax.set_ylim(0, 7)
 plt.savefig(plot_path+"dispersion_summary.pdf", dpi=300, bbox_inches='tight')
 
 
@@ -1575,7 +1579,7 @@ memb = {ib: case_membership(corr_dd, corr_orbit, corr_rvir0, memb_noise, ib) for
 show_widths = False    #<-- the component-width crosshairs (two-component + single-component fits)
 mark_binaries = False  #<-- small black x over the binaries, right (with binaries) panel only
 
-c_labels = ["#E84856", "#F6D4BA"] #<-- results.py's demo-panel colormap: thin = red, wide = peach
+c_labels = [ "#F6D4BA",gd1_color,] #<-- results.py's demo-panel colormap: thin = red, wide = peach
 cocoon_cmap = LinearSegmentedColormap.from_list('cocoon_cmap', c_labels)
 norm_pc = Normalize(vmin=0, vmax=1)
 
@@ -1619,10 +1623,12 @@ for ax, ib in zip(axes, [False, True]):
 
     ax.set_box_aspect(1)
     ax.set_xlim(1e-3, 10)
-    ax.set_ylim(1e-3, 50)
+    ax.set_ylim(1e-3, 100)
     ax.set_xscale('log')
     ax.set_yscale('log')
     ax.set_xlabel(r'$|\Delta \phi_2|~[\degree]$')
+
+
 axes[0].set_ylabel(r'$|\Delta v_{\rm GSR}|~[\rm km~s^{-1}]$')
 
 cax = axes[1].inset_axes([1+cbar_pad, 0, cbar_w, 1])
