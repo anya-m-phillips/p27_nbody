@@ -139,6 +139,7 @@ def pwide_data(orbit, rvir, tt, ykey, noise=None, include_binaries=False):
     y = observed(ykey, sc_straighter, noise_dict, use)
     return sc_straighter['phi1'][use], y, p_wide, row
 
+
 # %%
 #-----------------------------------------------#
 #   p_wide scatter: Pal 5-like streams,         #

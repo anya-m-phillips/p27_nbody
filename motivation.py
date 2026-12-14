@@ -80,6 +80,27 @@ prog_tab = Table.read(repo_path+'/data/FINAL_ics_nolmc.csv')
 
 # ordering decided here. 
 orbits = np.array(['gd1','aau','pa5','jet','c19'])
+def gd1_color_from_results():
+    """
+    results.py's gd1_color: its palette (ccc) is handed out to the orbits in order of orbital
+    phase, (r_now - r_peri)/(r_apo - r_peri). same orbit integration, so the colour matches.
+    """
+    lm_colors, hm_colors, _ = paf.define_simcolors()
+    ccc = (hm_colors[:-1] + lm_colors[::-1])[:-1][1:][::-1] #<-- reversed, as in results.py
+    prog_tab = Table.read(repo_path+'/data/FINAL_ics_nolmc.csv')
+    orbits = np.array(['gd1','aau','pa5','jet','c19'])
+    phases = []
+    for orbit in orbits:
+        pr = prog_tab[prog_tab['name']==orbit]
+        disp = [pr['x'][0], pr['y'][0], pr['z'][0], pr['vx'][0], pr['vy'][0], pr['vz'][0]]
+        orbit_obj = paf.integrate_prog_orbit(disp, steps=10000, dt=1*u.Myr)
+        peri = orbit_obj.pericenter().to(u.kpc).value
+        apo = orbit_obj.apocenter().to(u.kpc).value
+        phases.append((np.sqrt(np.sum(np.square(disp[:3]))) - peri) / (apo - peri))
+    reordered = np.argsort(phases)
+    return ccc[list(orbits[reordered]).index('gd1')]
+
+gd1_color = gd1_color_from_results()
 # %%
 #--------------------------------------------------------#
 #       FIGURE 1: every rvir0 = 0.75 pc stream at        #
@@ -252,7 +273,8 @@ def plot_vgsr_models(ax, v, row, xlim=(-5, 5), binw=0.25, kk=-1, legend_fontsize
     p_t = f_t*norm.pdf(x, loc=m_t, scale=s_t)
     p_c = f_c*norm.pdf(x, loc=m_c, scale=s_c)
 
-    cs = ["#E84856", "#F6D4BA"]
+    # cs = ["#F6D4BA", gd1_color]
+    cs = ["#847163", gd1_color]
 
     ax.plot(x, p_t, c=cs[0], ls='-', label=r'thin component', lw=5)#%(f_t, s_t))
     ax.plot(x, p_c, c=cs[1], ls='-', label=r'wide component', lw=5)#%(f_c, s_c))
