@@ -322,7 +322,7 @@ x_is_density = True
 ### 'orbits' -> every orbit in the main grid, system CMs only (no binary orbits, no supplemental sims); only the orbits legend
 ### 'gd1'    -> the GD-1 orbit only, CMs + with binary orbits, plus the supplemental GD-1 sims; no orbits legend
 order_by = 'orbphase' # 'orbphase' or 'peri'
-summary_version = 'gd1' #'orbits' or 'gd1
+summary_version = 'orbits' #'orbits' or 'gd1
 
 
 
