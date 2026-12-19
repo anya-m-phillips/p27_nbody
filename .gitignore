@@ -3,8 +3,13 @@
 /memos/**/*.aux
 /memos/**/*.log
 /memos/**/*.out
-.ipynb_checkpoints/*y
-y
+.ipynb_checkpoints/*
 nibauer_gd1.pdf
 /for_jake/*
 /data/for_jake_truth
+
+/plots/scratch
+/plots/.ipynb_checkpoints
+/.ipynb_checkpoints
+/claude_diagnostics
+/scripts/__pycache__
