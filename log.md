@@ -6,6 +6,15 @@ entries before 15 Nov 2026 were moved out of the readme when the log was started
 
 ---
 
+## 2026-12-19
+- **new `dispersion_summary.py`** (user request): the summary-of-dispersions figure (`plots/dispersion_summary.pdf`) moved out of `appendix.py` into its own standalone script, and the cell was deleted from `appendix.py` (its header TOC now points to the new script). what changed in the figure:
+  - the Nibauer+26-method points now come from **Jake Nibauer's own NUTS samples**, made with exactly the Nibauer+26 codebase on the `for_jake/` catalogs (`data/jake_samples/sigma_binary_rvir3_post.fits`, 10 draws x 6000 samples). they have one sigma_dvr per phi1 bin plus a shared sigma_binary, so that point is now three clumped bins + sigma_binary, laid out like the literature Nibauer+26 group. pooled over draws, 3 pc (median -/+ to 16 / 84%): 1.34 -0.90/+1.37, 1.16 -0.83/+0.70, 0.46 -0.30/+0.39 km/s in (-60,-40], (-40,-20], (-20,0] deg; sigma_binary 0.44 -0.28/+0.31. before, the point was our `nibauer26_measurement.py` re-implementation (one sigma_stream, 50 draws, DESI 160 stars / 35 repeats): 2.24 +2.09/-1.58, sigma_binary 2.04 +1.88/-1.42.
+  - dropped (user): the Nibauer+26-like fit on the whole Via catalog with every star repeated (we no longer have that measurement).
+  - kept: literature (Jarvis+26, Gialluca+21, Nibauer+26 bins + sigma_binary), rejecting RV variables (B4: 0.850 -0.081/+0.120 km/s), truth (0.505). the truth now comes from B4's `S_true` instead of the B2 scan table (same value). B4's table is still the one from before the on-track-cut change, so that point and the truth are stale (TODO).
+  - then, at the user's request, **the one-epoch "From Fig. 7" point is back** (DESI, binary orbits included, single component, 50 noise draws): 2.73 -0.13/+0.21 km/s, 675 stars (median after each draw's on-track cut). it reads the resampling table redone on 14 Dec, so unlike the old figure's 2.74 [2.66, 2.81] (679 stars) it's on the current pickles.
+  - figure 20x6 -> 18x6 (fewer cases); `gd1_color` hardcoded (`#246569`) so the script doesn't need petar / an orbit integration.
+- noticed (user's hand edits, now in the readme): new `jake_samples.py`, which reads Jake's sample files and plots the joint (sigma_binary, sigma_dvr) posteriors of a few draws per phi1 bin to `plots/gd1_jake_analog_resampled.pdf`; `appendix.py` A3 commented out ("moved to jake_samples.py"); `data/for_jake_truth` added to `.gitignore` and removed from the index; many old figures moved from `plots/` to `plots/scratch/`.
+
 ## 2026-12-14
 - **the on-track cut (|v_gsr| < 30 km/s) now comes after the noise draw** (user request). until today `final_datasets.py` cut on the TRUE v_gsr (`ontrack_velocity[_primaries]`, CoM or primary) and put that cut in the catalog-photometry pool (`cut_for_catalog_photometry[_primaries]`), so noise could push stars past 30 km/s and they stayed in. now:
   - `cut_for_catalog_photometry[_primaries]` = `unbound & trim & nonrem`, no velocity cut (the percentile trim on the noiseless coords stays as it was, per the user).

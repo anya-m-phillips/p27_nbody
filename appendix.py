@@ -18,7 +18,7 @@
 #         B2  the f_repeat scan                                                toggle: run_scan (a few min)
 #         B3  FIGURE: sigma_v_gsr vs f_repeat, one panel per rvir0
 #         B4  noise resampling of the f_repeat = 1 measurement                 toggle: rerun_flag_resampling
-#         FIGURE: summary of dispersions (needs A2 and B1-B4)
+#         (the summary-of-dispersions figure, which reads B4's output, is in dispersion_summary.py)
 #   C.  the correlation between |phi2| and |v_gsr| offsets, coloured by wide-component membership
 #         C1  load one pickle + the gmm.py membership helpers
 #         C2  FIGURE: |phi2| vs |v_gsr|, CoM and with binary orbits
@@ -418,67 +418,68 @@ print("%s rvir0 %g %s, pooled over %i draws: sigma_stream %.2f [%.2f, %.2f] (tru
                             prow_['sigma_binary_rms']))
 
 # %%
-#=====================================================================#
-#   A3. FIGURE: joint posteriors of single draws -> the degeneracy     #
-#=====================================================================#
-# the joint posterior (sigma_binary, sigma_stream) of single NUTS fits, i.e. what one Nibauer+26-like measurement
-#   gives, one set of contours per draw. no new sampling: each draw in the A2 .npz is its own fit.
-# plot_draws: a list of draw indices (0 .. n_draws-1); an entry may also be 'median' = the draw whose median total
-#   width sqrt(sigma_stream^2 + sigma_binary^2) is the median over draws (a typical draw; totals range ~1-6 km/s).
-# each draw's 68% (thick) and 95% (thin) highest-density regions, filled at alpha 0.5 (so the 68% one, stacked on
-#   the 95%, is darker), on its 2D histogram smoothed by a gaussian of contour_smooth bins; x = its marginal
-#   medians. with independent epochs every draw is a quarter-circle arc, sigma_stream^2 + sigma_binary^2 ~ const.
-# truth (commented out, dashed in the draw's colour): that draw's noiseless CoM dispersion of its 160 stars and
-#   rms true binary motion, and the true total width sqrt(S_true^2 + rms^2) as an arc.
-# output: plots/gd1_jake_analog_resampled.pdf
-plot_draws = [0, 10, 20, 30, 40]
-n_bins_joint = 80
-contour_smooth = 2.5      #<-- [bins] gaussian smoothing before contouring
+###### **** MOVED TO JAKE_SAMPLES.PY
+# #=====================================================================#
+# #   A3. FIGURE: joint posteriors of single draws -> the degeneracy     #
+# #=====================================================================#
+# # the joint posterior (sigma_binary, sigma_stream) of single NUTS fits, i.e. what one Nibauer+26-like measurement
+# #   gives, one set of contours per draw. no new sampling: each draw in the A2 .npz is its own fit.
+# # plot_draws: a list of draw indices (0 .. n_draws-1); an entry may also be 'median' = the draw whose median total
+# #   width sqrt(sigma_stream^2 + sigma_binary^2) is the median over draws (a typical draw; totals range ~1-6 km/s).
+# # each draw's 68% (thick) and 95% (thin) highest-density regions, filled at alpha 0.5 (so the 68% one, stacked on
+# #   the 95%, is darker), on its 2D histogram smoothed by a gaussian of contour_smooth bins; x = its marginal
+# #   medians. with independent epochs every draw is a quarter-circle arc, sigma_stream^2 + sigma_binary^2 ~ const.
+# # truth (commented out, dashed in the draw's colour): that draw's noiseless CoM dispersion of its 160 stars and
+# #   rms true binary motion, and the true total width sqrt(S_true^2 + rms^2) as an arc.
+# # output: plots/gd1_jake_analog_resampled.pdf
+# plot_draws = [0, 10, 20, 30, 40]
+# n_bins_joint = 80
+# contour_smooth = 2.5      #<-- [bins] gaussian smoothing before contouring
 
-def hpd_levels(H, fracs):
-    """density thresholds of a 2D histogram enclosing the given fractions of its mass, highest density first."""
-    h = np.sort(H.ravel())[::-1]
-    c = np.cumsum(h) / h.sum()
-    return [h[min(np.searchsorted(c, f), len(h) - 1)] for f in fracs]
+# def hpd_levels(H, fracs):
+#     """density thresholds of a 2D histogram enclosing the given fractions of its mass, highest density first."""
+#     h = np.sort(H.ravel())[::-1]
+#     c = np.cumsum(h) / h.sum()
+#     return [h[min(np.searchsorted(c, f), len(h) - 1)] for f in fracs]
 
-r_draws = np.median(np.hypot(samp['sigma_stream'], samp['sigma_binary']), axis=1)
-k_draws = [int(np.argsort(r_draws)[len(r_draws)//2]) if d == 'median' else int(d) for d in plot_draws]
+# r_draws = np.median(np.hypot(samp['sigma_stream'], samp['sigma_binary']), axis=1)
+# k_draws = [int(np.argsort(r_draws)[len(r_draws)//2]) if d == 'median' else int(d) for d in plot_draws]
 
-draw_colors = cmr.sapphire(np.linspace(0, 0.9, len(plot_draws)))
-# draw_colors = [gd1_color] if len(k_draws) == 1 else [plt.cm.tab10(i % 10) for i in range(len(k_draws))]
+# draw_colors = cmr.sapphire(np.linspace(0, 0.9, len(plot_draws)))
+# # draw_colors = [gd1_color] if len(k_draws) == 1 else [plt.cm.tab10(i % 10) for i in range(len(k_draws))]
 
-lim_1 = 1.05*max(np.percentile(np.concatenate([samp['sigma_stream'][k], samp['sigma_binary'][k]]), 99.5)
-                 for k in k_draws)
-edges1 = np.linspace(0, lim_1, n_bins_joint + 1)
-centers1 = 0.5*(edges1[1:] + edges1[:-1])
-th = np.linspace(0, np.pi/2, 200)
+# lim_1 = 1.05*max(np.percentile(np.concatenate([samp['sigma_stream'][k], samp['sigma_binary'][k]]), 99.5)
+#                  for k in k_draws)
+# edges1 = np.linspace(0, lim_1, n_bins_joint + 1)
+# centers1 = 0.5*(edges1[1:] + edges1[:-1])
+# th = np.linspace(0, np.pi/2, 200)
 
-fig, ax_j = plt.subplots(figsize=(8, 8))
-handles = []
-for itr, (k1, col) in enumerate(zip(k_draws, draw_colors), start=1):
-    ss1, sb1 = samp['sigma_stream'][k1], samp['sigma_binary'][k1]
-    S_true1, sb_rms1 = samp['S_true'][k1], samp['sigma_binary_rms'][k1]
-    H1, _, _ = np.histogram2d(sb1, ss1, bins=[edges1, edges1])
-    H1s = gaussian_filter(H1, contour_smooth)
-    l95, l68 = hpd_levels(H1s, [0.95, 0.68])
-    for lev in (l95, l68): # each region filled at alpha 0.5, so the 68% one (on top of the 95%) comes out darker
-        ax_j.contourf(centers1, centers1, H1s.T, levels=[lev, 1.01*H1s.max()], colors=[col], alpha=0.5, zorder=2)
-    ax_j.contour(centers1, centers1, H1s.T, levels=[l95, l68], colors=[col], linewidths=[1.5, 2.5], zorder=3)
-    ax_j.plot(np.median(sb1), np.median(ss1), 'x', color=col, ms=12, mew=2.5, zorder=5) # marginal medians
-    # ax_j.plot(np.hypot(S_true1, sb_rms1)*np.cos(th), np.hypot(S_true1, sb_rms1)*np.sin(th), color=col, ls='--',
-    #           lw=1, zorder=4)
-    # ax_j.axhline(S_true1, color=col, ls='--', lw=1.2, zorder=4)
-    # ax_j.axvline(sb_rms1, color=col, ls='--', lw=1.2, zorder=4)
-    handles.append(plt.Line2D([], [], color=col, lw=2.5, label="draw %i" % itr))
-    print("draw %i (index %i; %i binaries, %i in repeats): sigma_stream %.2f [%.2f, %.2f], sigma_binary %.2f [%.2f, %.2f]"
-          % ((itr, k1, samp['n_bin'][k1], samp['n_bin_repeat'][k1]) + tuple(np.percentile(ss1, [50, 16, 84]))
-             + tuple(np.percentile(sb1, [50, 16, 84]))))
-# ax_j.plot([0, lim_1], [0, lim_1], color='k', ls=':', lw=1, zorder=1)
-ax_j.set_xlim(0, lim_1)
-ax_j.set_ylim(0, lim_1)
-ax_j.set_xlabel(r'$\sigma_{\rm binary}$ [km/s]')
-ax_j.set_ylabel(r'$\sigma_{v_r,\,\rm stream}$ [km/s]')
-ax_j.legend(handles=handles, loc='upper right', fontsize=15, frameon=False)
+# fig, ax_j = plt.subplots(figsize=(8, 8))
+# handles = []
+# for itr, (k1, col) in enumerate(zip(k_draws, draw_colors), start=1):
+#     ss1, sb1 = samp['sigma_stream'][k1], samp['sigma_binary'][k1]
+#     S_true1, sb_rms1 = samp['S_true'][k1], samp['sigma_binary_rms'][k1]
+#     H1, _, _ = np.histogram2d(sb1, ss1, bins=[edges1, edges1])
+#     H1s = gaussian_filter(H1, contour_smooth)
+#     l95, l68 = hpd_levels(H1s, [0.95, 0.68])
+#     for lev in (l95, l68): # each region filled at alpha 0.5, so the 68% one (on top of the 95%) comes out darker
+#         ax_j.contourf(centers1, centers1, H1s.T, levels=[lev, 1.01*H1s.max()], colors=[col], alpha=0.5, zorder=2)
+#     ax_j.contour(centers1, centers1, H1s.T, levels=[l95, l68], colors=[col], linewidths=[1.5, 2.5], zorder=3)
+#     ax_j.plot(np.median(sb1), np.median(ss1), 'x', color=col, ms=12, mew=2.5, zorder=5) # marginal medians
+#     # ax_j.plot(np.hypot(S_true1, sb_rms1)*np.cos(th), np.hypot(S_true1, sb_rms1)*np.sin(th), color=col, ls='--',
+#     #           lw=1, zorder=4)
+#     # ax_j.axhline(S_true1, color=col, ls='--', lw=1.2, zorder=4)
+#     # ax_j.axvline(sb_rms1, color=col, ls='--', lw=1.2, zorder=4)
+#     handles.append(plt.Line2D([], [], color=col, lw=2.5, label="draw %i" % itr))
+#     print("draw %i (index %i; %i binaries, %i in repeats): sigma_stream %.2f [%.2f, %.2f], sigma_binary %.2f [%.2f, %.2f]"
+#           % ((itr, k1, samp['n_bin'][k1], samp['n_bin_repeat'][k1]) + tuple(np.percentile(ss1, [50, 16, 84]))
+#              + tuple(np.percentile(sb1, [50, 16, 84]))))
+# # ax_j.plot([0, lim_1], [0, lim_1], color='k', ls=':', lw=1, zorder=1)
+# ax_j.set_xlim(0, lim_1)
+# ax_j.set_ylim(0, lim_1)
+# ax_j.set_xlabel(r'$\sigma_{\rm binary}$ [km/s]')
+# ax_j.set_ylabel(r'$\sigma_{v_r,\,\rm stream}$ [km/s]')
+# ax_j.legend(handles=handles, loc='upper right', fontsize=15, frameon=False)
 
 # plt.savefig(plot_path+"gd1_jake_analog_resampled.pdf", dpi=300, bbox_inches='tight')
 
@@ -1290,176 +1291,6 @@ for r in np.unique(t_flag_rs['Rvir0']):
           % (r, tr['N_obs'][0], tr['S_true'][0], row_scan['S_vgsr'][0] if len(row_scan) else np.nan,
              tr['S_vgsr_scan'][0], med, lo, hi, tr['N_fit'].min(), tr['N_fit'].max(),
              tr['n_flagged_bin'].min(), tr['n_flagged_bin'].max()))
-
-# %%
-#=========================================================================================#
-#   SUMMARY OF DISPERSIONS WE HAVE MEASURED !!! INCLUDING                     #
-#       - dispersion (and sigma binary) measurements from the Nibauer paper
-#       - dispersion measurement of the jarvis thin stream 
-#       - dispersion measurement of our data with analogous nibauer measurements and pooled samples
-#       - dispersion measurement of our data with via-like method and f_obs=1 (observe all stars twice)
-#=========================================================================================#
-# x = the cases, y = a velocity dispersion [km/s]. all error bars are 68% (16-84%), matching Nibauer+26.
-#   literature (black):
-#     - Jarvis+26 thin-stream sigma_v_gsr (2.49 +/- 0.28; the A4 jarvis_* numbers)
-#     - Gialluca+21 GD-1 velocity dispersion (2.1 +/- 0.3)
-#     - Nibauer+26 (nibauer_gd1.pdf, Sec. 2): sigma_Delta_vr in their three phi1 bins (circles, clumped) and their
-#       one global sigma_binary (open square)
-#   ours, the rvir0 = 3 pc GD-1 stream (gd1_color):
-#     - one epoch, binary orbits included (sum_1ep_survey = DESI noise and selection, 679 stars): the single-component
-#       sigma_v_gsr of gmm.py's noisy binaries sample, median and sum_1ep_q over the 50 noise draws of
-#       single_component_comparisons_mockobs.py's resampling table (the open circle at 3 pc in its figure / A4)
-#     - the Nibauer+26-like NUTS measurement (A2): sigma_stream and sigma_binary from the posterior pooled over every
-#       draw in samp_file (focus_survey / focus_rvir / focus_baseline: DESI, 3 pc, 5 yr; 50 draws of 160 stars,
-#       35 repeats). independent epochs, so the split between the two is set by the prior (see A3)
-#     - the same Nibauer+26-like NUTS measurement on the whole Via catalog with every star repeated (~5 yr second
-#       epoch): sigma_stream and sigma_binary from allrep_file (A2, plotted in A5). one fit, so sum_q of its posterior
-#     - rejecting RV-variable stars, Via errors, every star with a ~5 yr second epoch (section B, f_repeat = 1):
-#       the median and sum_flag_q over B4's noise resamplings (t_flag_rs). the B2 table's own value (one noise draw)
-#       is printed.
-#     - the truth: std of the noiseless CoM v_gsr of that same Via sample (the table's S_true)
-# output: plots/dispersion_summary.pdf
-sum_flag_table = "via_noise_nominal_multiepoch_scan_flag_avg_dt5yr_sd0.5yr" #<-- section B's table (scan_name there)
-sum_rvir = focus_rvir        #<-- 3 pc; the NUTS samples only exist there
-sum_q = (16, 84)             #<-- percentiles for our NUTS error bars
-sum_flag_q = (16, 84)         #<-- percentiles over B4's noise resamplings for the rejecting-variables bar
-sum_1ep_survey = 'desi'      #<-- whose noise draws the one-epoch point uses (needs <survey>_noise_1comp_resampled_n50.fits)
-sum_1ep_q = (16, 84)         #<-- percentiles over those noise draws for the one-epoch bar
-show_truth_line = True       #<-- dotted horizontal line at the truth across our cases
-
-# literature values [km/s]: (median, -err, +err)
-nib26_bins = [(r"$[-60,-40]$", 1.7, 1.2, 1.2),
-              (r"$[-40,-20]$", 4.8, 1.2, 0.7),
-              (r"$[-20,0]$",   3.7, 1.8, 1.2)] #<-- (phi1 bin [deg], sigma_Delta_vr, -, +)
-nib26_sb = (2.6, 1.4, 1.2)                     #<-- sigma_binary
-jarvis26_ts = (jarvis_svgsr_ts, jarvis_svgsr_ts_err, jarvis_svgsr_ts_err)
-gialluca21 = (2.1, 0.3, 0.3)                   #<-- Gialluca+21 velocity dispersion
-
-# ours: Nibauer+26-like, pooled NUTS samples
-assert np.isclose(sum_rvir, focus_rvir), "the NUTS samples (samp_file) are for rvir0 = %g only" % focus_rvir
-samp_sum = np.load(samp_file)
-def pooled_summary(x, q=sum_q):
-    lo, med, hi = np.percentile(np.ravel(x), [q[0], 50, q[1]])
-    return med, med - lo, hi - med
-nib_ours_ss = pooled_summary(samp_sum['sigma_stream'])
-nib_ours_sb = pooled_summary(samp_sum['sigma_binary'])
-
-# ours: Nibauer+26-like, every Via star repeated (one fit)
-samp_ar_sum = np.load(allrep_file)
-allrep_row_sum = Table.read(table_path+nuts_allrep_name+".fits", format='fits')[0]
-assert np.isclose(allrep_row_sum['Rvir0'], sum_rvir), "allrep_file is for rvir0 = %g" % allrep_row_sum['Rvir0']
-allrep_ours_ss = pooled_summary(samp_ar_sum['sigma_stream'])
-allrep_ours_sb = pooled_summary(samp_ar_sum['sigma_binary'])
-
-# ours: rejecting variables (Via, f_repeat = 1) and the truth
-t_sum = Table.read(table_path+sum_flag_table+".fits", format='fits')
-r_sum = t_sum[np.isclose(t_sum['Rvir0'], sum_rvir) & np.isclose(t_sum['f_repeat'], 1.0)]
-assert len(r_sum) == 1, "no f_repeat = 1, rvir0 = %g row in %s" % (sum_rvir, sum_flag_table)
-r_sum = r_sum[0]
-assert t_flag_rs.meta['SURVEY'] == 'via' and np.isclose(t_flag_rs.meta['DTMEANYR'], 5.0), \
-    "B4's table (t_flag_rs) isn't the Via, 5 yr one: check the B1 settings"
-s_rs = t_flag_rs['S_vgsr'][np.isclose(t_flag_rs['Rvir0'], sum_rvir)]
-assert len(s_rs) > 0, "no rvir0 = %g rows in B4's table" % sum_rvir
-flag_lo, flag_med, flag_hi = np.percentile(s_rs, [sum_flag_q[0], 50, sum_flag_q[1]])
-flag_ours = (flag_med, flag_med - flag_lo, flag_hi - flag_med)
-truth_ours = r_sum['S_true'][i_vgsr] #<-- (phi2, v_gsr) order, i_vgsr from B1
-
-# ours: one epoch, binary orbits included, single gaussian (single_component_comparisons_mockobs.py's resampling)
-rs_1ep_file = resamp_dir+"%s_noise_1comp_resampled_n50.fits" % sum_1ep_survey
-if not os.path.exists(rs_1ep_file):
-    raise FileNotFoundError("%s not found: run the noise resampling cell of single_component_comparisons_mockobs.py"
-                            " with survey = %r" % (rs_1ep_file, sum_1ep_survey))
-t_1ep = Table.read(rs_1ep_file, format='fits')
-sel_1ep = (t_1ep['include_binaries'] == True) & np.isclose(t_1ep['Rvir0'], sum_rvir)
-assert sel_1ep.sum() > 0, "no binaries, rvir0 = %g rows in %s" % (sum_rvir, rs_1ep_file)
-s_1ep = t_1ep['S_1comp'][sel_1ep][:, -1] #<-- (phi2, v_phi1, v_phi2, v_gsr) order
-n_1ep = int(np.median(t_1ep['N_fit'][sel_1ep]))
-lo_1ep, med_1ep, hi_1ep = np.percentile(s_1ep, [sum_1ep_q[0], 50, sum_1ep_q[1]])
-onee_ours = (med_1ep, med_1ep - lo_1ep, hi_1ep - med_1ep)
-
-print("Nibauer+26-like (pooled over %i draws): sigma_stream %.2f -%.2f +%.2f, sigma_binary %.2f -%.2f +%.2f km/s"
-      % ((samp_sum['sigma_stream'].shape[0],) + nib_ours_ss + nib_ours_sb))
-print("  (truths for that run: S_true median over draws %.2f, true rms binary motion median over draws %.2f)"
-      % (np.median(samp_sum['S_true']), np.median(samp_sum['sigma_binary_rms'])))
-print("Nibauer+26-like, every %s star repeated (%i stars, %s): sigma_stream %.2f -%.2f +%.2f, sigma_binary %.2f -%.2f"
-      " +%.2f km/s (truth %.3f, true rms binary motion %.2f, cap %.2f)"
-      % ((allrep_row_sum['survey'], samp_ar_sum['N_obs'][0], allrep_row_sum['baseline']) + allrep_ours_ss
-         + allrep_ours_sb + (samp_ar_sum['S_true'][0], samp_ar_sum['sigma_binary_rms'][0], samp_ar_sum['sb_cap'][0])))
-print("rejecting variables (Via, f_repeat = 1): %.3f [%.3f, %.3f] km/s (median, %i-%i%% over %i noise draws);"
-      " scan table (one draw) %.3f, %i of %i stars kept (%i flagged, %i of them binaries)"
-      % (flag_med, flag_lo, flag_hi, sum_flag_q[0], sum_flag_q[1], len(s_rs), r_sum['S_vgsr'], r_sum['N_fit_mean'],
-         r_sum['N_obs'], r_sum['n_flagged_mean'], r_sum['n_flagged_bin_mean']))
-print("one epoch, binary orbits included (%s, %i stars): %.3f [%.3f, %.3f] km/s (median, %i-%i%% over %i noise draws);"
-      " saved draw %.3f" % (sum_1ep_survey, n_1ep, med_1ep, lo_1ep, hi_1ep, sum_1ep_q[0], sum_1ep_q[1], len(s_1ep),
-                            t_1ep['S_1comp_saved'][sel_1ep][0, -1]))
-print("truth (noiseless CoM std, Via sample of %i): %.3f km/s" % (r_sum['N_obs'], truth_ours))
-
-# --- plot ---
-lit_color = 'k'
-ss_kw = dict(marker='o', ms=11, capsize=4, elinewidth=2, ls='none')                       #<-- stream dispersions
-sb_kw = dict(marker='s', ms=11, capsize=4, elinewidth=2, ls='none', mfc='white', mew=2)   #<-- sigma_binary
-ss_small_kw = dict(ss_kw, ms=4) #<-- smaller marker for the one-epoch and rejecting-variables points (tight bars)
-def errpt(ax, x, v, color, **kw):
-    yerr = None if (v[1] == 0 and v[2] == 0) else [[v[1]], [v[2]]]
-    ax.errorbar([x], [v[0]], yerr=yerr, color=color, mec=color, **kw)
-
-x_jar, x_gia, x_nib, x_1ep, x_nibo, x_nibar, x_flag, x_true = 0, 1.1, 2.35, 3.75, 5.15, 6.65, 8.0, 9.1
-d_ss = 0.17                  #<-- spacing of the clumped Nibauer+26 bins
-fig, ax = plt.subplots(figsize=(20, 6))
-
-errpt(ax, x_jar, jarvis26_ts, lit_color, **ss_kw)
-errpt(ax, x_gia, gialluca21, lit_color, **ss_kw)
-for k, (lab, med, lo, hi) in enumerate(nib26_bins):
-    xk = x_nib + (k - 1)*d_ss - 0.15
-    errpt(ax, xk, (med, lo, hi), lit_color, **ss_kw)
-    ax.text(xk, med + hi + 0.12, lab, rotation=90, ha='center', va='bottom', fontsize=12, color=lit_color)
-errpt(ax, x_nib + 0.4, nib26_sb, lit_color, **sb_kw)
-# ax.text(x_nib - 0.15, 7.45, r"$\phi_1$ bin [deg]", ha='center', va='bottom', fontsize=12, color=lit_color)
-
-errpt(ax, x_1ep, onee_ours, gd1_color, **ss_small_kw)
-errpt(ax, x_nibo - 0.15, nib_ours_ss, gd1_color, **ss_kw)
-errpt(ax, x_nibo + 0.15, nib_ours_sb, gd1_color, **sb_kw)
-errpt(ax, x_nibar - 0.15, allrep_ours_ss, gd1_color, **ss_kw)
-errpt(ax, x_nibar + 0.15, allrep_ours_sb, gd1_color, **sb_kw)
-errpt(ax, x_flag, flag_ours, gd1_color, **ss_small_kw)
-# ax.text(x_flag + 0.1, flag_hi + 0.1, "%i-%i%%\nover noise" % sum_flag_q, ha='left', va='bottom', fontsize=11,
-#         color=gd1_color) #<-- this bar isn't 68% like the others
-ax.plot([x_true], [truth_ours], marker='x', lw=1, ms=11, color=gd1_color, ls='none')
-x_div = 0.5*(x_nib + 0.4 + x_1ep) #<-- literature | ours
-if show_truth_line:
-    ax.axhline(truth_ours, 
-               color=gd1_color, lw=1.2, ls=':', zorder=0)
-
-ax.axvline(x_div, color='0.6', lw=1, ls='--')
-ax.set_xlim(x_jar - 0.6, x_true + 0.6)
-ax.text(0.025, 0.95,
-        "literature GD-1 dispersions",
-        ha='left', va='top', fontsize=16,
-        color=lit_color, transform=ax.transAxes)
-ax.text(x_div + 0.12, 0.95, #<-- x in data coords (just right of the divider), y in axes fraction
-        r"this work: $R_{\rm vir,0}$ = %g pc mock GD-1" % sum_rvir,
-        ha='left', va='top', fontsize=16,
-        color=gd1_color, transform=ax.get_xaxis_transform())
-
-ax.set_xticks([x_jar, x_gia, x_nib, x_1ep, x_nibo, x_nibar, x_flag, x_true])
-ax.set_xticklabels(["Jarvis+26\nthin stream", "Gialluca+21", "Nibauer+26",
-                    "From Fig. 7\nsingle epoch,\nbinaries included\n(%s noise,\n%i stars)" % ({'desi': 'DESI', 'via': 'Via'}[sum_1ep_survey], n_1ep),
-                    "Nibauer+26-like\n(DESI noise, 160 stars,\n35 repeats)",
-                    "Nibauer+26-like\n(%s, all stars\n2 epochs)" % {'desi': 'DESI', 'via': 'Via'}[allrep_row_sum['survey']],
-                    "rejecting\nRV variables\n(Via noise, all stars\n2 epochs)", "truth\n(noiseless\nstd)"], fontsize=14)
-ax.tick_params(axis='x', which='both', length=0)
-ax.set_ylim(0, 9)
-ax.set_ylabel("velocity dispersion [km/s]")
-ax.legend(handles=[plt.Line2D([], [], color='0.3', **{k: v for k, v in ss_kw.items() if k in ('marker', 'ms', 'ls')}),
-                   plt.Line2D([], [], color='0.3', mfc='white', mew=2, **{k: v for k, v in sb_kw.items()
-                                                                           if k in ('marker', 'ms', 'ls')})],
-          labels=[r"$\sigma_{v_r}$", r"$\sigma_{\rm binary}$"], loc='upper right', fontsize=20,
-          bbox_to_anchor=(1, 0.9))
-
-
-ax.set_ylim(0, 7)
-plt.savefig(plot_path+"dispersion_summary.pdf", dpi=300, bbox_inches='tight')
-
 
 # %%
 #=====================================================================#
