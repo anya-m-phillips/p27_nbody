@@ -24,7 +24,7 @@ from tqdm import tqdm
 import sys
 
 sys.path.append(script_path)
-from streamframe import StreamFrame
+from streamframe_EDIT import StreamFrame
 import PETAR_ANALYSIS_FUNCTIONS as paf
 import astropy.constants as const
 from scipy.stats import binned_statistic

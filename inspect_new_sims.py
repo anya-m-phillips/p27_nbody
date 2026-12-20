@@ -42,8 +42,9 @@ plt.style.use(script_path+'/vedant.mplstyle')
 from tqdm import tqdm
 
 sys.path.append(script_path)
-from streamframe import StreamFrame
+from streamframe_EDIT import StreamFrame
 import PETAR_ANALYSIS_FUNCTIONS as paf
+import smooth #<-- jake nibauer's robust local-quadratic smoother, for the observed-frame straightening.
 # from get_escapers import rms, make_key, dedupe_true_copies
 
 # first import... very beefy...
@@ -521,8 +522,9 @@ def outlier_clip(vr, pmphi1, pmphi2): #<-- FALLING OUT OF USE! TRIM IN QUANTILES
     outlier_clip = (np.abs(pmphi1)<1.) & (np.abs(pmphi2)<1.) & (np.abs(vr)<75)
     return outlier_clip
 
-def poly_straightening(coords, tc=None): #<-- Q; should i be doing in MW, trim first?
+def poly_straightening(coords, tc=None, degree=8): #<-- Q; should i be doing in MW, trim first?
     """
+    degree: of the polynomial in phi1 (8; it was 5 until 20 dec 2026).
     coords should be in dictionary form, 
     include phi1, and phi1 should be the first key.
     apart from that, this function should be 
@@ -544,12 +546,131 @@ def poly_straightening(coords, tc=None): #<-- Q; should i be doing in MW, trim f
         y = coords[key]
         _, _, poly, fit = paf.straighten_stream_polynomial(coords['phi1'],y,
                                                             trim_criteria = tc,
-                                                            degree=5, #<-- default, but choose explicitly here. 
+                                                            degree=degree,
                                                             return_poly_fn=True) #<-- all i care about
         y_s=y- poly(coords_straighter['phi1'], *fit)
         coords_straighter[key] = y_s
 
     return coords_straighter
+
+#------------------------------------------------------------------------------#
+#  the current scheme (final_datasets.py):                                     #
+#   1. residuals about the progenitor orbit in the galactocentric StreamFrame  #
+#   2. 1-99 percentile trim in that frame (PMs -> km/s with galactocentric r)  #
+#   3. observed frame, reflex corrected, orbit NOT subtracted                  #
+#   4. subtract a smooth trend in phi1 (smooth.robust_smooth) fit to the       #
+#      trimmed, unbound stars                                                  #
+#------------------------------------------------------------------------------#
+KMS_PER_KPC_MASYR = 4.740470463533348 #<-- v [km/s] = 4.74047 * pm [mas/yr] * d [kpc]
+
+def galcen_trim_coords(subdict, pm_subdict=None):
+    """
+    the space the percentile trim works in: residuals about the progenitor orbit in the
+    galactocentric StreamFrame (the *_straight keys from paf.intrinsic_stream_data_v3),
+    with the proper motions recast as velocities using the star's galactocentric r.
+    StreamFrame's pm is (Delta v . phi_hat) / r, so pm * r * 4.74047 is that velocity component.
+
+    subdict: one of the binary-treatment subdicts (CoM, luminous).
+    pm_subdict: take the proper motions (and the r that converts them) from this subdict
+        instead, e.g. pm_subdict=CMdict with subdict=lumdict = binaries' CoM proper motions with
+        the primary's phi2 / r / vr (same choice as PM_treatment='CoM' in the observed frame).
+
+    returns a dict of bare floats, all residuals except phi1:
+    phi1 [deg], d_phi2 [kpc] (phi2 [rad] * r), r [kpc], v_r, v_phi1, v_phi2 [km/s].
+    """
+    if pm_subdict is None:
+        pm_subdict = subdict
+    r = subdict['coords']['r']
+    r_pm = pm_subdict['coords']['r']
+    gcd = {
+        'phi1': subdict['coords']['phi1'],
+        'd_phi2': np.deg2rad(subdict['phi2_straight']) * r,
+        'r': subdict['r_straight'],
+        'v_r': subdict['vr_straight'],
+        'v_phi1': pm_subdict['pm_phi1_straight'] * r_pm * KMS_PER_KPC_MASYR,
+        'v_phi2': pm_subdict['pm_phi2_straight'] * r_pm * KMS_PER_KPC_MASYR,
+    }
+    return gcd
+
+
+def trim_percentile(coords, p=[1,99], trim_keys=['phi1','d_phi2','r','v_r','v_phi1','v_phi2']):
+    """
+    True where a star is inside the p percentiles in EVERY one of trim_keys (AND-ed).
+    percentiles over all the stars in coords. full length, so it combines with other masks by &.
+    defaults are for galcen_trim_coords; for an observed-frame dict pass e.g.
+    ['phi1','d_phi2','v_phi1','v_phi2','v_gsr','distance'] (the old trim_obstream_percentile).
+    """
+    criteria = []
+    for key in trim_keys:
+        key_low, key_high = np.percentile(coords[key], q=p)
+        criteria.append((coords[key]>=key_low) & (coords[key]<=key_high))
+    return np.logical_and.reduce(criteria)
+
+
+def obscoords_dict(orbit, CMdict, prog_tab, lumdict=None, PM_treatment='CoM'):
+    """
+    observed great-circle frame coordinates (streamframe_coords_observed: reflex corrected),
+    as a dict of bare floats, with NOTHING subtracted. same keys and units as
+    straightened_obscoords_orbit_interp: phi1, phi2 [deg], pm_phi1 (= pm_phi1 cos phi2),
+    pm_phi2 [mas/yr], v_gsr [km/s], distance [kpc], d_phi2 [kpc], v_phi1, v_phi2 [km/s].
+
+    with lumdict, phi2 / v_gsr / distance are the luminous component's (so the RVs have the
+    binary orbital motion in them), and the proper motions (and phi1, d_phi2, v_phi1, v_phi2)
+    come from the CoM (PM_treatment='CoM') or the luminous component ('primary').
+    """
+    coords_cm, _ = streamframe_coords_observed(orbit, CMdict, prog_tab)
+    if lumdict is None:
+        if PM_treatment!='CoM':
+            print("warning -- using CoM assumption for PM treatment; specified otherwise")
+        coords_pos = coords_pm = coords_cm
+    else:
+        coords_pos, _ = streamframe_coords_observed(orbit, lumdict, prog_tab)
+        coords_pm = coords_pos if PM_treatment=='primary' else coords_cm
+
+    d_pm_km = coords_pm.distance.to(u.km).value
+    scd = {
+        'phi1': coords_pm.phi1.to(u.degree).value,
+        'phi2': coords_pos.phi2.to(u.degree).value,
+        'pm_phi1': coords_pm.pm_phi1_cosphi2.to(u.mas/u.yr).value,
+        'pm_phi2': coords_pm.pm_phi2.to(u.mas/u.yr).value,
+        'v_gsr': coords_pos.radial_velocity.to(u.km/u.s).value,
+        'distance': coords_pos.distance.to(u.kpc).value,
+        'd_phi2': coords_pm.phi2.to(u.radian).value * coords_pm.distance.to(u.kpc).value,
+        'v_phi1': coords_pm.pm_phi1_cosphi2.to(u.radian/u.s).value * d_pm_km,
+        'v_phi2': coords_pm.pm_phi2.to(u.radian/u.s).value * d_pm_km,
+    }
+    return scd
+
+
+def smooth_straightening(coords, fit_mask=None, trends=None):
+    """
+    subtract a smooth trend in phi1 from every key of a coord dict except phi1, using
+    smooth.robust_smooth (credit jake nibauer: gaussian-kernel local quadratic regression,
+    iterative 3 sigma MAD clipping) at its default settings (h = smooth.BANDWIDTH = 15 deg).
+
+    fit_mask: which stars the trend is FIT to (None = all); it's subtracted from all of them.
+        outside the fitted stars' phi1 range the trend is held at its edge value (np.interp).
+    trends: a dict key -> callable from an earlier call. subtract those instead of fitting,
+        e.g. the CoM track from the primaries' coords, so the two differ only by binary motion.
+
+    returns (straightened dict, trends). phi1 is passed through (the same array object).
+    """
+    phi1 = coords['phi1']
+    if fit_mask is None:
+        fit_mask = np.ones(len(phi1), dtype=bool)
+    fit_trends = trends is None
+    if fit_trends:
+        trends = {}
+
+    out = {'phi1': phi1}
+    for key in coords.keys():
+        if key=='phi1':
+            continue
+        if fit_trends:
+            trends[key] = smooth.robust_smooth(phi1[fit_mask], coords[key][fit_mask])
+        out[key] = coords[key] - trends[key](phi1)
+    return out, trends
+
 
 def clip_coords(coords, tc):
     """

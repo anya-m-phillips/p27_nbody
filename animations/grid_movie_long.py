@@ -23,7 +23,7 @@ from tqdm import tqdm
 
 sys.path.append(script_path)
 sys.path.append(rotated_pos)
-from streamframe import StreamFrame
+from streamframe_EDIT import StreamFrame
 import PETAR_ANALYSIS_FUNCTIONS as paf
 from inspect_new_sims import prepare_nbody_data, rotation_matrix
 import argparse

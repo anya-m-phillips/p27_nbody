@@ -59,7 +59,7 @@ import pickle
 sys.path.append(script_path)
 sys.path.append(repo_path)
 sys.path.append(soft_path+'viamock')
-from streamframe import StreamFrame
+from streamframe_EDIT import StreamFrame
 import artpop
 import viamock
 from pygaia.errors.astrometric import parallax_uncertainty, proper_motion_uncertainty, total_proper_motion_uncertainty, total_position_uncertainty

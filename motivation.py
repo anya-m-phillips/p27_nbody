@@ -62,7 +62,7 @@ from tqdm import tqdm
 sys.path.append(script_path)
 sys.path.append(repo_path)
 from results import case_label, gmm_selection, observed, observed_errors, p_cocoon_from_table #<--- TODO make results.py so that not all the stuff runs when i import functions. 
-from streamframe import StreamFrame
+from streamframe_EDIT import StreamFrame
 import PETAR_ANALYSIS_FUNCTIONS as paf
 import inspect_new_sims as simspect 
 import pickle

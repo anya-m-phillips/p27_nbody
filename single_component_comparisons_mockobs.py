@@ -31,7 +31,7 @@ plt.style.use(script_path+'/vedant.mplstyle')
 
 from tqdm import tqdm
 import PETAR_ANALYSIS_FUNCTIONS as paf
-from gmm import pack_params, unpack_params, nll_flat, N_jarvis
+from gmm import pack_params, unpack_params, nll_flat, noisy_selection, jarvis_ontrack, random_n, N_jarvis_members
 
 # %%
 datapath = '/n/netscratch/conroy_lab/Lab/amphillips/p27_data_dicts/'
@@ -41,7 +41,8 @@ plot_path = repo_path+"/plots/"
 rvirs = [0.75, 1.5, 3, 6] #<-- also the grid's rvir_index order (0-3)
 
 ### which survey: RV errors + RV selection, exactly as gmm.py's noise case of the same name
-survey = 'desi'         #<-- 'desi':    rverr_desi (Jarvis+26 V_ERRs by rank); the N_jarvis = 679 brightest in catalog G, rverr < 10.
+survey = 'desi'         #<-- 'desi':    rverr_desi (Jarvis+26 V_ERRs by rank to the 679 brightest in catalog G); Jarvis+26 on-track
+                        #               cuts, then a random N_jarvis_members = 608 of those (gmm.noisy_selection).
                         #    'via':     rverr_via (viamock, 1 hr / 1 exposure); rverr < 5 (~1578 GD-1 stars, the whole catalog).
                         #    'via10hr': rverr_via10hr (10 hr / 10 exposures); rverr < 5. same stars as 'via' (see readme).
                         #    both: good Gaia PMs (pm_err < 0.5 mas/yr), catalog-matched.
@@ -72,14 +73,17 @@ def fit_one_component(x, xe, sb=None):
 #     v_gsr       ~ N(0, rverr_<survey>)
 #     pm_phi1/2   ~ N(0, pm_err_gaia), -> v_phi1/2 with the CoM distances (as gmm.py)
 #     phi2        ~ N(0, pygaia DR3 position error / sqrt 2 at the catalog mG) (as final_datasets.survey_noise)
-#   then each draw makes its own on-track cut, |observed v_gsr| < 30 km/s (as final_datasets.py does for the saved
-#   draw), so N_fit varies a little between draws (N_pre = before the cut);
+#   then each draw makes its own on-track cut on its observed residuals, as gmm.noisy_selection does for the saved
+#   draw (ontrack_keep): 'desi' the Jarvis+26 cuts (|phi2| < 6 deg, |pm_phi1|, |pm_phi2| < 2 mas/yr, |v_gsr| < 30 km/s)
+#   and then a random N_jarvis_members = 608 of those (a fresh random pick each draw), so N_fit = 608 every draw
+#   (N_ontrack = how many passed the cut);
+#   'via' |v_gsr| < 30 km/s only, so N_fit varies a little between draws (N_pre = before the cut);
 #   and each is fit with one gaussian, x_err = those same errors (phi2: the position error; gmm.py uses 0 there,
 #   ~1e-5 deg, no difference). one diagonal gaussian is separable, so each dimension is fit on its own (1D Powell,
 #   = gmm.py's 4D S_1comp, and more robust). check: the saved draw is refit too, with its own on-track cut
 #   (S_1comp_saved, N_fit_saved), and should match the table's S_1comp.
 # output: data/noise_resampling/<survey>_noise_1comp_resampled_n<n_resample>.fits, one row per
-#   (Rvir0, include_binaries, draw): S_1comp / M_1comp (4-vectors in resamp_keys order), N_fit, N_pre,
+#   (Rvir0, include_binaries, draw): S_1comp / M_1comp (4-vectors in resamp_keys order), N_fit, N_ontrack, N_pre,
 #   S_1comp_saved, N_fit_saved.
 #   read by the Jarvis figure below (median and 5-95% over draws). ~1 min.
 from pygaia.errors.astrometric import total_position_uncertainty
@@ -90,32 +94,33 @@ resamp_dir = repo_path+"/data/noise_resampling/"
 resamp_file = resamp_dir+"%s_noise_1comp_resampled_n%i.fits" % (survey, n_resample)
 rerun_resampling = False #<-- True: redo it even if resamp_file exists
 
-vgsr_ontrack_max = 30. #<-- km/s: the on-track cut on the OBSERVED v_gsr, as final_datasets.py / gmm.py (Jarvis+26)
+vgsr_ontrack_max = 30. #<-- km/s: the on-track cut on the OBSERVED v_gsr, as gmm.noisy_selection (Jarvis+26)
 
 def gmm_noisy_selection(dd, survey, sfx, ontrack=True):
     """
-    gmm.py's `use` for noise=survey (cut & matched & good_pm & good_RV & nonrem & ontrack), full length.
-    ontrack=False leaves out the on-track cut, which depends on the noise draw (the saved draw's is
-    ontrack_velocity_<survey><sfx>): the pre-noise selection, to which each fresh draw applies its own cut.
+    gmm.py's `use` for noise=survey (gmm.noisy_selection), full length. ontrack=False leaves out the
+    on-track cut (and, for desi, the random-N_jarvis_members step), which depend on the noise draw:
+    the pre-noise pool, to which each fresh draw applies its own cut (ontrack_keep).
     """
-    N_all = len(dd['unbound'])
-    nd = dd['noise_catalog_photometry'+sfx]
-    mG = dd['catalog_photometry'+sfx]['mG']
-    rverr_all = nd['rverr_'+survey]
-    cut = dd['cut_for_catalog_photometry'+sfx]
-    matched = np.zeros(N_all, dtype=bool)
-    matched[cut] = dd['matched_to_catalog_photometry'+sfx]
-    good_pm = nd['pm_err_gaia']*(u.microarcsecond/u.yr).to(u.mas/u.yr) < 0.5
-    if survey == 'desi':
-        top_N_jarvis = np.zeros(N_all, dtype=bool)
-        top_N_jarvis[np.argsort(mG)[:N_jarvis]] = True #<-- argsort puts NaNs last
-        good_RV = top_N_jarvis & (rverr_all < 10.)
-    else:
-        good_RV = rverr_all < 5.
-    use = cut & matched & good_pm & good_RV & dd['nonrem']
-    if ontrack:
-        use = use & dd['ontrack_velocity_'+survey+sfx]
-    return use
+    return noisy_selection(dd, survey, sfx, ontrack=ontrack)
+
+def ontrack_keep(x_obs, x_true, pm_true, pm_per_vphi, rng=None):
+    """
+    one draw's on-track cut on the pool's observed x (resamp_keys order), as gmm.noisy_selection:
+    'desi' jarvis_ontrack and then a random N_jarvis_members (gmm.random_n with `rng`; None = its fixed
+    default, which picks the same stars noisy_selection does); otherwise |v_gsr| < 30 km/s.
+    the PM cut is on the true PM residuals pm_true (N, 2) [mas/yr] + this draw's PM noise, i.e. the
+    v_phi noise (x_obs - x_true) times pm_per_vphi [(mas/yr) per (km/s)]. (not x_obs * pm_per_vphi: the
+    straightened v_phi residual is (pm x d)_star - (pm x d)_orbit, not Δpm x d; they differ by the bulk pm x
+    the star's distance offset from the track, up to ~0.4 mas/yr.)
+    returns (keep, n passing the on-track cut).
+    """
+    if survey != 'desi':
+        keep = np.abs(x_obs[:, -1]) < vgsr_ontrack_max
+        return keep, int(keep.sum())
+    pm_obs = pm_true + (x_obs[:, 1:3] - x_true[:, 1:3]) * pm_per_vphi[:, None]
+    observed = {'phi2': x_obs[:, 0], 'pm_phi1': pm_obs[:, 0], 'pm_phi2': pm_obs[:, 1], 'v_gsr': x_obs[:, 3]}
+    return random_n(jarvis_ontrack(observed), N_jarvis_members, rng)
 
 def fit_widths_separable(x, xe):
     """one gaussian per column (fit_one_component in 1D); returns mu, sigma (K-vectors)."""
@@ -153,19 +158,24 @@ if rerun_resampling or not os.path.exists(resamp_file):
                                      dist_km[use] * nd['pm_phi2'][use] * mas_yr_to_rad_s,
                                      nd['v_gsr_'+survey][use]])
             x_saved = x_true + saved
-            if not np.array_equal(use_saved, np.abs(x_saved[:, -1]) < vgsr_ontrack_max):
-                raise ValueError("gd1 %.2f %s: saved on-track mask doesn't match |v_gsr + noise| < %g"
-                                 % (rvir, sfx, vgsr_ontrack_max))
+            pm_per_vphi = 1. / (dist_km[use] * mas_yr_to_rad_s) #<-- mas/yr per km/s
+            pm_true = np.column_stack([sc['pm_phi1'][use], sc['pm_phi2'][use]]) #<-- true PM residuals, mas/yr
+            if not np.array_equal(use_saved, ontrack_keep(x_saved, x_true, pm_true, pm_per_vphi)[0]):
+                raise ValueError("gd1 %.2f %s: gmm.noisy_selection's sample doesn't match this script's on-track cut on the saved draw"
+                                 % (rvir, sfx))
             _, sig_saved = fit_widths_separable(x_saved[use_saved], xe[use_saved])
             n_fit_saved = int(use_saved.sum())
 
             rng_rs = np.random.default_rng([resamp_seed, rvir_index, int(include_binaries)])
+            rng_sub = np.random.default_rng([resamp_seed, rvir_index, int(include_binaries), 1]) #<-- desi: which 608, per draw (own generator, so the noise draws don't depend on it)
             for d in tqdm(range(n_resample), desc='%.2f pc, %s' % (rvir, 'binaries' if include_binaries else 'CoM')):
                 x_obs = x_true + rng_rs.normal(0., xe) #<-- fresh draw in every dimension (phi2, v_phi1, v_phi2, v_gsr)
-                keep = np.abs(x_obs[:, -1]) < vgsr_ontrack_max #<-- this draw's own on-track cut on the observed v_gsr
+                keep, n_ontrack = ontrack_keep(x_obs, x_true, pm_true, pm_per_vphi, rng_sub) #<-- this draw's own on-track cut (+ desi: a random 608)
+                if survey == 'desi' and n_ontrack < N_jarvis_members:
+                    print("gd1 %.2f %s draw %i: only %i stars pass the on-track cut (< %i)" % (rvir, sfx, d, n_ontrack, N_jarvis_members))
                 mu_d, sig_d = fit_widths_separable(x_obs[keep], xe[keep])
                 resamp_rows.append({'orbit': 'gd1', 'Rvir0': rvir, 'include_binaries': include_binaries,
-                                    'draw': d, 'N_fit': int(keep.sum()), 'N_pre': len(keep), 'M_1comp': mu_d,
+                                    'draw': d, 'N_fit': int(keep.sum()), 'N_ontrack': n_ontrack, 'N_pre': len(keep), 'M_1comp': mu_d,
                                     'S_1comp': sig_d, 'S_1comp_saved': sig_saved, 'N_fit_saved': n_fit_saved})
     t_rs = Table(rows=resamp_rows)
     t_rs.meta['KEYS'] = ','.join(resamp_keys)
@@ -174,9 +184,12 @@ if rerun_resampling or not os.path.exists(resamp_file):
     t_rs.meta['SEED'] = resamp_seed
     t_rs.meta['SAMPLE'] = 'gmm.py noise=%s use mask, CoM (sfx="") or binaries (sfx="_primaries")' % survey
     t_rs.meta['VONTRACK'] = vgsr_ontrack_max
+    t_rs.meta['NMEMBERS'] = N_jarvis_members if survey == 'desi' else -1
     t_rs.meta['COMMENTS'] = ['fresh noise draws from the saved 1 sd errors; one gaussian per dimension with x_err',
                              'phi2 error = pygaia DR3 position error / sqrt 2 at the catalog mG',
-                             'on-track cut |observed v_gsr| < VONTRACK applied per draw: N_pre stars before, N_fit after']
+                             'on-track cut applied per draw, as gmm.noisy_selection: N_pre stars before, N_ontrack pass it, N_fit fit',
+                             'desi: |phi2|<6 deg, |pm_phi1|,|pm_phi2|<2 mas/yr, |v_gsr|<VONTRACK, then a random NMEMBERS of those',
+                             'via: |v_gsr| < VONTRACK only (N_ontrack = N_fit)']
     t_rs.write(resamp_file, overwrite=True)
     print("wrote", resamp_file)
 
@@ -207,7 +220,7 @@ for include_binaries in [False, True]:
 #-------------------------------------------------------#
 #   A FINAL FIG THAT JUST HAS THE JARVIS BOX FOR THE THIN STREAM AND THE SINGLE COMPONENT FITS WITH `survey` NOISE
 #   (moved here from results.py, 15 Nov). GD-1, <survey>_noise_binaries table, S_1comp = one gaussian fit
-#   to the survey-selected stars (desi: the 679 brightest), with binary orbital motion in the RVs. joined in
+#   to the survey-selected stars (desi: a random 608 of those that pass the Jarvis+26 on-track cuts), with binary orbital motion in the RVs. joined in
 #   rvir0 order, marker size = rvir0. (there's no via10hr gmm.py table, so survey='via10hr' fails here.)
 #   (the version with the Nibauer+26-like point and the Via "rejecting variables" series is appendix.py's A5.)
 show_CoM = True #<-- also draw <survey>_noise_CoM's S_1comp (same selection idea, CoM RVs, i.e. no binary motion)

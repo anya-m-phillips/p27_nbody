@@ -59,32 +59,15 @@ def gmm_selection(data_dict, noise=None, include_binaries=False):
         use = unbound & data_dict['trim_new'+sfx]
         return use, sc_straighter, None
 
-    #### catalog-based photometry + noise, same selection as gmm.py
-    phot = data_dict['catalog_photometry'+sfx]
-    cut = data_dict['cut_for_catalog_photometry'+sfx]
-    matched_full = np.full(len(cut), fill_value=False)
-    matched_full[cut] = data_dict['matched_to_catalog_photometry'+sfx]
-
+    #### catalog-based photometry + noise, the selection is gmm.py's own (gmm.noisy_selection)
     noise_dict = dict(data_dict['noise_catalog_photometry'+sfx]) #<-- copy, so the survey keys don't leak back into data_dict
     noise_dict['v_gsr'] = noise_dict['v_gsr_'+noise]
-    rverr = noise_dict['rverr_'+noise]
 
     distances = data_dict['coords_obs'].distance
     noise_dict['v_phi1'] = distances.to(u.km).value * (noise_dict['pm_phi1']*u.mas/u.yr).to(u.radian/u.s).value # km/s
     noise_dict['v_phi2'] = distances.to(u.km).value * (noise_dict['pm_phi2']*u.mas/u.yr).to(u.radian/u.s).value # km/s
 
-    cf = (u.microarcsecond/u.yr).to(u.mas/u.yr)
-    good_pm = noise_dict['pm_err_gaia']*cf < 0.5 #<-- mas/yr
-
-    if noise in ['via', 'via10hr']:
-        good_RV = rverr<5.0 #km/s
-    if noise=='desi':
-        N_jarvis = 679 #<-- length of jarvis catalog.
-        top_N_jarvis = np.zeros(len(phot['mG']), dtype=bool)
-        top_N_jarvis[np.argsort(phot['mG'])[:N_jarvis]] = True #<-- nans sort to the end
-        good_RV = top_N_jarvis & (rverr<10.) #km/s
-
-    use = cut & matched_full & good_pm & good_RV & nonrem & data_dict['ontrack_velocity_'+noise+sfx] #<-- on-track cut on the noisy v_gsr
+    use = gmm.noisy_selection(data_dict, noise, sfx) #<-- desi: Jarvis+26 on-track cuts on the observed residuals, then a random N_jarvis_members
     return use, sc_straighter, noise_dict
 
 

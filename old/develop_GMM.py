@@ -53,7 +53,7 @@ from matplotlib.colors import LinearSegmentedColormap
 from tqdm import tqdm
 
 sys.path.append(script_path)
-from streamframe import StreamFrame
+from streamframe_EDIT import StreamFrame
 import PETAR_ANALYSIS_FUNCTIONS as paf
 import inspect_new_sims as simspect # lol idk. but i need basically all the funcitons. 
 

@@ -61,7 +61,7 @@ from tqdm import tqdm
 
 print("my own packages")
 sys.path.append(script_path)
-from streamframe import StreamFrame
+from streamframe_EDIT import StreamFrame
 import PETAR_ANALYSIS_FUNCTIONS as paf
 import inspect_new_sims as simspect 
 import pickle
@@ -213,29 +213,7 @@ for ii, orbit in enumerate(tqdm(orbits)): #<--- this i can do later i think.
         noise_dict = data_dict['noise_catalog_photometry'+sfx]
         noise_dict['v_gsr'] = noise_dict['v_gsr_'+noise] #<-- ie tack on 'via' or 'desi to get the right key here
         rverr = noise_dict['rverr_'+noise] #<-- this is the RV uncertainty. the above is the noise sampled from a gaussian of width rverr_[survey]
-        alive = data_dict['alive']
-        acceptable_G = data_dict['acceptable_G']
-        cf = (u.microarcsecond/u.yr).to(u.mas/u.yr)
-        good_pm = noise_dict['pm_err_gaia']*cf < 0.5 #<-- mas/yr. avoid crazy wide-component inflation due to bad gaia pms.
-
-        if noise=='desi':
-            N_jarvis = 679 #<-- length of jarvis catalog. 
-            particle_IDs = np.arange(0, len(phot['mG']), 1).astype(int)
-
-            
-            bright_ordering = np.argsort(phot['mG']) #<-- nans have moved to the end
-            ordered_IDs = particle_IDs[bright_ordering]
-            used_IDs = ordered_IDs[:N_jarvis]
-
-            top_N_jarvis = np.isin(particle_IDs, used_IDs)
-
-            good_RV = (top_N_jarvis) & (rverr<10.) #km/s       
-
-        else:
-            good_RV = rverr<5.0 #km/s #<--- pretty happy with how this mag distribution comes out...
-
-
-        use = cut & matched_full & good_pm & good_RV & data_dict['ontrack_velocity_'+noise+sfx] #& nonrem
+        use = gmm.noisy_selection(data_dict, noise, sfx) #<-- gmm.py's selection (desi: Jarvis+26 on-track cuts, then a random N_jarvis_members)
     else:
         use = trim_new & unbound
     med_distances.append(np.median(distances[use]))
@@ -931,32 +909,15 @@ def gmm_selection(data_dict, noise=None, include_binaries=False):
         use = unbound & data_dict['trim_new'+sfx]
         return use, sc_straighter, None
 
-    #### catalog-based photometry + noise, same selection as gmm.py
-    phot = data_dict['catalog_photometry'+sfx]
-    cut = data_dict['cut_for_catalog_photometry'+sfx]
-    matched_full = np.full(len(cut), fill_value=False)
-    matched_full[cut] = data_dict['matched_to_catalog_photometry'+sfx]
-
+    #### catalog-based photometry + noise, the selection is gmm.py's own (gmm.noisy_selection)
     noise_dict = dict(data_dict['noise_catalog_photometry'+sfx]) #<-- copy, so the survey keys don't leak back into data_dict
     noise_dict['v_gsr'] = noise_dict['v_gsr_'+noise] #<-- ie tack on 'via' or 'desi to get the right key here
-    rverr = noise_dict['rverr_'+noise]
 
     distances = data_dict['coords_obs'].distance
     noise_dict['v_phi1'] = distances.to(u.km).value * (noise_dict['pm_phi1']*u.mas/u.yr).to(u.radian/u.s).value # km/s
     noise_dict['v_phi2'] = distances.to(u.km).value * (noise_dict['pm_phi2']*u.mas/u.yr).to(u.radian/u.s).value # km/s
 
-    cf = (u.microarcsecond/u.yr).to(u.mas/u.yr)
-    good_pm = noise_dict['pm_err_gaia']*cf < 0.5 #<-- mas/yr
-
-    if noise in ['via', 'via10hr']:
-        good_RV = rverr<5.0 #km/s
-    if noise=='desi':
-        N_jarvis = 679 #<-- length of jarvis catalog.
-        top_N_jarvis = np.zeros(len(phot['mG']), dtype=bool)
-        top_N_jarvis[np.argsort(phot['mG'])[:N_jarvis]] = True #<-- nans sort to the end
-        good_RV = top_N_jarvis & (rverr<10.) #km/s
-
-    use = cut & matched_full & good_pm & good_RV & nonrem & data_dict['ontrack_velocity_'+noise+sfx] #<-- on-track cut on the noisy v_gsr
+    use = gmm.noisy_selection(data_dict, noise, sfx) #<-- desi: Jarvis+26 on-track cuts on the observed residuals, then a random N_jarvis_members
     return use, sc_straighter, noise_dict
 
 
@@ -1023,7 +984,8 @@ def demo_data(orbit, rvir, tt, noise=None, include_binaries=False, return_mask=F
 #   CMs = sc_straighter['v_gsr']; with binary orbital motion = sc_straighter_primaries['v_gsr'] (the luminous
 #   component's RV), each with its own trim / catalog products. v_gsr is the residual about the straightened track.
 #   hist_noise = None: every unbound star in the trim (the noiseless fit). 'desi' (or 'via'): only the stars that
-#   get "observed" -- catalog-matched, Gaia pm_err < 0.5 mas/yr, and for desi the 679 brightest with RV errors.
+#   get "observed" (gmm.noisy_selection) -- catalog-matched, Gaia pm_err < 0.5 mas/yr, on-track on the observed
+#   residuals, and for desi the Jarvis+26 on-track cuts and then a random 608.
 hist_noise = 'desi' #<-- None, 'desi', 'via', 'via10hr'
 hist_add_noise = False #<-- True: also add the saved noise draw to v_gsr (only does anything if hist_noise is set)
 hist_orbit, hist_rvir = 'gd1', 3.0

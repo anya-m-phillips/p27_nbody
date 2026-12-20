@@ -722,8 +722,9 @@ ax_c.axis('off')
 #   B1. Via-like observations, rejecting RV variables: settings + functions
 #=====================================================================#
 # assume you observe every star that passes the nominal selection of a survey (scan_survey = gmm.py's noise case
-#   of the same name: 'via' = rverr < 5 with the Via 1 hr errors; 'desi' = the N_jarvis = 679
-#   brightest in catalog G, rverr < 10; good Gaia PMs either way; a binary is one source), and a random fraction
+#   of the same name, gmm.noisy_selection: 'via' = rverr < 5 with the Via 1 hr errors and |v_gsr| < 30 km/s; 'desi' =
+#   the 679 brightest in catalog G (the Jarvis+26 V_ERRs), the Jarvis+26 on-track cuts, then a random N_jarvis_members = 608
+#   of those; good Gaia PMs either way; a binary is one source), and a random fraction
 #   f_repeat of them get a SECOND RV epoch, ~dt_mean_yr after the first. sb_mode = 'flag' (the paper): repeat
 #   stars that paf.get_detections calls RV variable (chi^2 of the two epochs about their mean, p < 0.1) are
 #   removed, and the rest are fit with one gaussian. the other modes (sigma_binary fit as a free parameter, or
@@ -737,7 +738,7 @@ ax_c.axis('off')
 #   are the first round(f_repeat * N_obs) of ONE random permutation of the sample, so each step adds more stars
 #   to the repeat sample (nested). the RV curves and noise are drawn once per rvir0 (in load_mock_sample).
 scan_survey = 'via'     #<-- 'via':     rverr_via (viamock, 1 hr / 1 exposure); rverr < 5 (~1577 GD-1 stars).
-                        #    'desi':    rverr_desi (Jarvis+26 V_ERRs by rank); the 679 brightest, rverr < 10.
+                        #    'desi':    rverr_desi (Jarvis+26 V_ERRs by rank); Jarvis+26 on-track cuts, then a random 608.
                         #    both: good Gaia PMs (pm_err < 0.5 mas/yr), catalog-matched, binaries case (primaries trim).
 scan_survey_label = {'desi': 'DESI', 'via': 'Via'}[scan_survey]
 
@@ -893,24 +894,13 @@ def load_mock_sample(rvir, survey=scan_survey, multi_epoch=multi_epoch, rng=None
     mG = dd['catalog_photometry_primaries']['mG']
     nd = dd['noise_catalog_photometry_primaries']
 
-    ### the nominal selection, exactly as gmm.py's `use` for noise=survey:
-    #   cut & matched & good_pm & good_RV & nonrem & ontrack, with good_RV =
-    #     'desi':           (N_jarvis brightest in catalog mG, NaNs last) & rverr_desi < 10
-    #     'via':            rverr_via < 5 (NaN rverr, i.e. NaN log_Teff, fails it)
-    #   and ontrack = |primary v_gsr + the SAVED single-epoch noise draw| < 30 km/s (ontrack_velocity_<survey>_primaries).
-    #   matched_p is inside cut_for_catalog_photometry_primaries (unbound & trim_new_primaries
-    #   & nonrem, no velocity cut), so the cut/nonrem terms are already implied.
+    ### the nominal selection, exactly gmm.py's `use` for noise=survey (gmm.noisy_selection, binaries case):
+    #   catalog-matched & good_pm & good RV error, then the on-track cut on the primary's residuals + the SAVED
+    #   single-epoch noise draw: 'via' |v_gsr| < 30 km/s; 'desi' the Jarvis+26 cuts (|phi2| < 6 deg,
+    #   |pm| < 2 mas/yr, |v_gsr| < 30 km/s) and then a random N_jarvis_members of those.
     if survey not in ('desi', 'via'):
         raise ValueError("survey must be 'desi' or 'via', got %r" % (survey,))
-    rverr_all = nd['rverr_'+survey]
-    good_pm = nd['pm_err_gaia']*(u.microarcsecond/u.yr).to(u.mas/u.yr) < 0.5
-    if survey == 'desi':
-        top_N_jarvis = np.zeros(N_all, dtype=bool)
-        top_N_jarvis[np.argsort(mG)[:N_jarvis]] = True #<-- argsort puts NaNs last
-        good_RV = top_N_jarvis & (rverr_all < 10.)
-    else:
-        good_RV = rverr_all < 5.
-    use = cut_p & matched_p & good_pm & good_RV & dd['nonrem'] & dd['ontrack_velocity_'+survey+'_primaries']
+    use = gmm.noisy_selection(dd, survey, '_primaries')
     idx = np.flatnonzero(use)
     idx = idx[np.argsort(mG[idx])] #<-- brightest first (order doesn't matter to the fits)
     x_err = measurement_errors(nd, survey, distances, exp_keys)[idx]
@@ -1336,31 +1326,15 @@ def gmm_selection(data_dict, noise=None, include_binaries=False):
         use = unbound & data_dict['trim_new'+sfx]
         return use, sc_straighter, None
 
-    #### catalog-based photometry + noise, same selection as gmm.py
-    phot = data_dict['catalog_photometry'+sfx]
-    cut = data_dict['cut_for_catalog_photometry'+sfx]
-    matched_full = np.full(len(cut), fill_value=False)
-    matched_full[cut] = data_dict['matched_to_catalog_photometry'+sfx]
-
+    #### catalog-based photometry + noise, the selection is gmm.py's own (gmm.noisy_selection)
     noise_dict = dict(data_dict['noise_catalog_photometry'+sfx]) #<-- copy, so the survey keys don't leak back into data_dict
     noise_dict['v_gsr'] = noise_dict['v_gsr_'+noise]
-    rverr = noise_dict['rverr_'+noise]
 
     distances = data_dict['coords_obs'].distance
     noise_dict['v_phi1'] = distances.to(u.km).value * (noise_dict['pm_phi1']*u.mas/u.yr).to(u.radian/u.s).value # km/s
     noise_dict['v_phi2'] = distances.to(u.km).value * (noise_dict['pm_phi2']*u.mas/u.yr).to(u.radian/u.s).value # km/s
 
-    cf = (u.microarcsecond/u.yr).to(u.mas/u.yr)
-    good_pm = noise_dict['pm_err_gaia']*cf < 0.5 #<-- mas/yr
-
-    if noise in ['via', 'via10hr']:
-        good_RV = rverr<5.0 #km/s
-    if noise=='desi':
-        top_N_jarvis = np.zeros(len(phot['mG']), dtype=bool)
-        top_N_jarvis[np.argsort(phot['mG'])[:N_jarvis]] = True #<-- nans sort to the end
-        good_RV = top_N_jarvis & (rverr<10.) #km/s
-
-    use = cut & matched_full & good_pm & good_RV & nonrem & data_dict['ontrack_velocity_'+noise+sfx] #<-- on-track cut on the noisy v_gsr
+    use = gmm.noisy_selection(data_dict, noise, sfx) #<-- desi: Jarvis+26 on-track cuts on the observed residuals, then a random N_jarvis_members
     return use, sc_straighter, noise_dict
 
 

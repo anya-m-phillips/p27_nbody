@@ -9,8 +9,8 @@
 #     - Nibauer+26 (nibauer_gd1.pdf, Sec. 2): sigma_Delta_vr in their three phi1 bins (circles, clumped and labelled
 #       by bin) and their one global sigma_binary (open square)
 #   ours, the rvir0 = sum_rvir GD-1 stream (gd1_color):
-#     - one epoch, binary orbits included (sum_1ep_survey = DESI noise and selection, 679 stars before the on-track
-#       cut): the single-component sigma_v_gsr of gmm.py's noisy binaries sample, median and sum_q over the 50 noise
+#     - one epoch, binary orbits included (sum_1ep_survey = DESI noise and selection: 679 stars with DESI errors,
+#       a random 608 of those that pass the Jarvis+26 on-track cuts are fit): the single-component sigma_v_gsr of gmm.py's noisy binaries sample, median and sum_q over the 50 noise
 #       draws of single_component_comparisons_mockobs.py's resampling table (the open circle at 3 pc in its figure,
 #       the paper's Fig. 7)
 #     - the Nibauer+26 method on the mock catalogs: NUTS samples made externally with exactly the Nibauer+26

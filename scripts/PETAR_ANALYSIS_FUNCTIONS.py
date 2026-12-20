@@ -1,3 +1,4 @@
+import os
 import petar
 import numpy as np
 import matplotlib.pyplot as plt
@@ -24,7 +25,7 @@ from mpl_toolkits.axes_grid1 import make_axes_locatable
 import matplotlib.colors as mcolors
 
 import astropy.constants as const
-from streamframe import StreamFrame
+from streamframe_EDIT import StreamFrame
 from scipy.stats import binned_statistic
 import scipy.stats as stats
 from scipy.optimize import curve_fit
@@ -2243,7 +2244,13 @@ def intrinsic_stream_data_v3(path, i, core, apo, init_displacement,
 
     #### snapshot 0, for the genuine ZAMS masses. only the id / star.mass0 columns are
     #    wanted, so load the raw particle file -- no streamframe or core machinery needed.
-    p0 = load_particle(path, 0, file_naming_convention="every integer")
+    #    some data.0 files have been purged from netscratch: then p0 = None and every
+    #    snapshot-0 quantity (m0_zams) is saved as an all-NaN array instead of raising.
+    if os.path.exists(path+"data.0"):
+        p0 = load_particle(path, 0, file_naming_convention="every integer")
+    else:
+        p0 = None
+        print(f"intrinsic_stream_data_v3: no {path}data.0, so m0_zams will be all NaN")
 
     #### load particle and streamframe data:
     if use_core==True: # only want to use core if the cluster is like *just* dissolved.... could probably not have split this into cases but whatever.
@@ -2306,22 +2313,27 @@ def intrinsic_stream_data_v3(path, i, core, apo, init_displacement,
 
             ### stuff for getting genuine zams mass info.
             #   note to make this more efficient this could go outside the loop ig. 
-            #   since in practice I am always returning all three dictionaries. 
-            ids0 = p0.id
-            m00 = p0.star.mass0 #<-- AT SNAPSHOT 0 ONLY, star.mass0 really is the ZAMS mass (== p0.mass, exactly).
-            order = np.argsort(ids0)
+            #   since in practice I am always returning all three dictionaries.
+            if p0 is None: # data.0 purged: no birth masses, NaN placeholders of the right lengths.
+                s_m0_zams = np.full(len(sid), np.nan)
+                bp1_m0_zams = np.full(len(bp1id), np.nan)
+                bp2_m0_zams = np.full(len(bp2id), np.nan)
+            else:
+                ids0 = p0.id
+                m00 = p0.star.mass0 #<-- AT SNAPSHOT 0 ONLY, star.mass0 really is the ZAMS mass (== p0.mass, exactly).
+                order = np.argsort(ids0)
 
-            s_zams_index = order[np.searchsorted(ids0[order], sid)]
-            assert (ids0[s_zams_index]==sid).all()
-            s_m0_zams = m00[s_zams_index]
+                s_zams_index = order[np.searchsorted(ids0[order], sid)]
+                assert (ids0[s_zams_index]==sid).all()
+                s_m0_zams = m00[s_zams_index]
 
-            bp1_zams_index = order[np.searchsorted(ids0[order], bp1id)]
-            assert (ids0[bp1_zams_index]==bp1id).all()
-            bp1_m0_zams = m00[bp1_zams_index]
+                bp1_zams_index = order[np.searchsorted(ids0[order], bp1id)]
+                assert (ids0[bp1_zams_index]==bp1id).all()
+                bp1_m0_zams = m00[bp1_zams_index]
 
-            bp2_zams_index = order[np.searchsorted(ids0[order], bp2id)]
-            assert (ids0[bp2_zams_index]==bp2id).all()
-            bp2_m0_zams = m00[bp2_zams_index]
+                bp2_zams_index = order[np.searchsorted(ids0[order], bp2id)]
+                assert (ids0[bp2_zams_index]==bp2id).all()
+                bp2_m0_zams = m00[bp2_zams_index]
 
 
             s_L = singles.star.lum * u.Lsun

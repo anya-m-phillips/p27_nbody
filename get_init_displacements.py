@@ -49,7 +49,7 @@ sys.path.append(script_path)
 import PETAR_ANALYSIS_FUNCTIONS as paf
 # from get_escapers import rms, make_key, dedupe_true_copies
 import astropy.constants as const
-from streamframe import StreamFrame
+from streamframe_EDIT import StreamFrame
 from scipy.stats import binned_statistic
 
 import matplotlib.pyplot as plt

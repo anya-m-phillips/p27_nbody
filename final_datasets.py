@@ -50,7 +50,7 @@ import pickle
 sys.path.append(script_path)
 sys.path.append(repo_path)
 sys.path.append(soft_path+'viamock')
-from streamframe import StreamFrame
+from streamframe_EDIT import StreamFrame
 import artpop
 import viamock
 from pygaia.errors.astrometric import parallax_uncertainty, proper_motion_uncertainty, total_proper_motion_uncertainty, total_position_uncertainty
@@ -63,7 +63,7 @@ import argparse
 import cmasher as cmr
 
 # %%
-def trim_obstream_percentile(sc, p=[1,99], 
+def trim_obstream_percentile(sc, p=[1,99],
                             trim_keys=['phi1','d_phi2','v_phi1','v_phi2','v_gsr','distance']):
     criteria = []
     for key in trim_keys:
@@ -182,11 +182,11 @@ def build_data_dict(orbit, prepared, catalog, rng):
 
 
     # print("getting stream coordinates")
-    coords_obs, sf = simspect.streamframe_coords_observed(orbit, CMdict, prog_tab) #<-- i think i straight up never actually need these. 
+    coords_obs, sf = simspect.streamframe_coords_observed(orbit, CMdict, prog_tab) #<-- i think i straight up never actually need these.
     distances = coords_obs.distance
     data_dict['coords_obs'] = coords_obs
 
-    # ** this is always going to be centers of mass. gets returned as an immutible coordinate object, idk. 
+    # ** this is always going to be centers of mass. gets returned as an immutible coordinate object, idk.
     coords_obs, sf = simspect.streamframe_coords_observed(orbit, CMdict, prog_tab)
 
 
@@ -200,24 +200,24 @@ def build_data_dict(orbit, prepared, catalog, rng):
     # L, R = lumdict['L'].to(u.Lsun), lumdict['R'].to(u.Rsun)
     # Teff = noise.get_Teff(R, L).to(u.K)
 
-    # straightened coords. first with an orbit, 
+    # straightened coords. first with an orbit,
     # print("straightening coords")
-    sc = simspect.straightened_obscoords_orbit_interp(orbit, CMdict, prog_tab) #<-- sc is returned as a DICTIONARY! 
+    sc = simspect.straightened_obscoords_orbit_interp(orbit, CMdict, prog_tab) #<-- sc is returned as a DICTIONARY!
 
 
     # print("loading info about binaries")
-    # straightened coords with primaries 
+    # straightened coords with primaries
     PM_treatment = 'CoM'#<-- DECISION ABOUT PROPER MOTIONS BEING MADE HERE!!! 'CoM' or 'primary
     sc_primaries = simspect.straightened_obscoords_orbit_interp(orbit, CMdict, prog_tab,
-                                                                lumdict=lumdict, 
-                                                                PM_treatment=PM_treatment 
+                                                                lumdict=lumdict,
+                                                                PM_treatment=PM_treatment
                                                                 )
 
 
     # print("trimming and saving criteria:")
-    ### NEW scheme for trimming the stream just dropped, no 'inMW' necessary now. 
-    inMW_na = np.ones(len(sc['phi1']), dtype=bool) #<-- i don't actually want to do a "inMW" trim here. keep everything true but make the mask so functions downstream still work. 
-    trim_new = trim_obstream_percentile(sc) 
+    ### NEW scheme for trimming the stream just dropped, no 'inMW' necessary now.
+    inMW_na = np.ones(len(sc['phi1']), dtype=bool) #<-- i don't actually want to do a "inMW" trim here. keep everything true but make the mask so functions downstream still work.
+    trim_new = trim_obstream_percentile(sc)
     trim_new_primaries = trim_obstream_percentile(sc_primaries) # oops i actually do still care about this......
     data_dict['inMW_na'] = inMW_na
     data_dict['trim_new'] = trim_new
@@ -225,8 +225,8 @@ def build_data_dict(orbit, prepared, catalog, rng):
 
 
     # print("straightening with polynomial")
-    sc_straighter = simspect.poly_straightening(sc, tc=[inMW_na, trim_new]) #<-- provide tc (trim criteria) so that the fitter doesn't lock to outliers but they're still included in the dataset. can exclude them later. 
-    sc_straighter_primaries = simspect.poly_straightening(sc_primaries, tc=[inMW_na, trim_new]) #<-- *not trim_new_primaries. 
+    sc_straighter = simspect.poly_straightening(sc, tc=[inMW_na, trim_new], degree=8) #<-- provide tc (trim criteria) so that the fitter doesn't lock to outliers but they're still included in the dataset. can exclude them later.
+    sc_straighter_primaries = simspect.poly_straightening(sc_primaries, tc=[inMW_na, trim_new], degree=8) #<-- *not trim_new_primaries.
 
 
 
@@ -354,6 +354,9 @@ def build_data_dict(orbit, prepared, catalog, rng):
         #   about the track + this survey's single-epoch noise draw) is within 30 km/s of the stream track.
         #   one mask per survey, since each has its own noise draw. CoM v_gsr for '', the primary's for '_primaries'.
         #   NaN noise (no error for that survey) -> False.
+        #   (this is the velocity part only. the full selection, including the rest of the Jarvis+26 on-track cuts
+        #   for DESI (|phi2| < 6 deg, |pm| < 2 mas/yr on the observed residuals) and keeping a random 608 of those that
+        #   pass, is gmm.noisy_selection, made from the residuals + this noise draw at fit time.)
         vgsrs = data_dict['sc_straighter'+suffix]['v_gsr']
         for survey in ['desi', 'via', 'via10hr']:
             with np.errstate(invalid='ignore'):

@@ -48,7 +48,7 @@ from matplotlib.colors import LinearSegmentedColormap
 from tqdm import tqdm
 
 sys.path.append(script_path)
-from streamframe import StreamFrame
+from streamframe_EDIT import StreamFrame
 import PETAR_ANALYSIS_FUNCTIONS as paf
 import inspect_new_sims as simspect 
 import pickle
@@ -58,7 +58,111 @@ t_jarvis = Table.read(repo_path+"/data/jarvis26_Table7.fits", format='fits')
 N_jarvis = len(t_jarvis)# 679 #<-- length of jarvis catalog. 
 
 t_jarvis['P_CONTAMINANT'] = 1-(t_jarvis['P_THIN']+t_jarvis['P_COCOON'])
-use_jarvis = t_jarvis['P_CONTAMINANT']<0.5 #<-- minimize contamination. 
+use_jarvis = t_jarvis['P_CONTAMINANT']<0.5 #<-- minimize contamination.
+N_jarvis_members = int(np.sum(use_jarvis)) #<-- 608: P_THIN + P_COCOON > 0.5. every DESI mock sample is cut to this many stars (noisy_selection).
+
+### the Jarvis+26 on-track cuts, made on the OBSERVED (noisy) residuals about the track. every row of
+#   their table 7 passes them (it's their post-cut sample), so the 679 include ~71 contaminants.
+jarvis_ontrack_max = {'phi2': 6.0, 'pm_phi1': 2.0, 'pm_phi2': 2.0, 'v_gsr': 30.0} #<-- deg, mas/yr, mas/yr, km/s
+
+
+def jarvis_ontrack(observed):
+    """
+    the Jarvis+26 on-track cut, |x| < jarvis_ontrack_max[x] in every key, on a dict of OBSERVED
+    residuals about the track: phi2 [deg], pm_phi1 (= pm_phi1 cos phi2), pm_phi2 [mas/yr], v_gsr [km/s]
+    (e.g. from observed_residuals). NaN -> False.
+    """
+    with np.errstate(invalid='ignore'):
+        return np.logical_and.reduce([np.abs(np.asarray(observed[k])) < lim
+                                      for k, lim in jarvis_ontrack_max.items()])
+
+
+def observed_residuals(data_dict, noise, sfx=''):
+    """
+    the observed residuals the on-track cut is made on: the true straightened residuals
+    (sc_straighter{sfx}) + the saved catalog-photometry noise draw (noise_catalog_photometry{sfx}),
+    with v_gsr's noise from v_gsr_<noise>. full length; keys as jarvis_ontrack_max.
+    """
+    sc, nd = data_dict['sc_straighter'+sfx], data_dict['noise_catalog_photometry'+sfx]
+    return {'phi2': sc['phi2'] + nd['phi2'],
+            'pm_phi1': sc['pm_phi1'] + nd['pm_phi1'],
+            'pm_phi2': sc['pm_phi2'] + nd['pm_phi2'],
+            'v_gsr': sc['v_gsr'] + nd['v_gsr_'+noise]}
+
+
+def brightest_n(mask, mag, n):
+    """
+    the n brightest (smallest mag) stars inside mask, as a full-length bool mask. if mask has
+    fewer than n stars, all of them. returns (selected, n_available = mask.sum()).
+    """
+    idx = np.flatnonzero(mask)
+    selected = np.zeros(len(mask), dtype=bool)
+    selected[idx[np.argsort(np.asarray(mag)[idx], kind='stable')][:n]] = True
+    return selected, len(idx)
+
+
+member_subsample_seed = 0 #<-- random_n's default generator, so the same mask always gives the same stars
+
+def random_n(mask, n, rng=None):
+    """
+    n stars of mask chosen at random (uniformly, without replacement), as a full-length bool mask.
+    if mask has fewer than n stars, all of them. rng: a numpy Generator, or None = a fresh
+    default_rng(member_subsample_seed), so every script calling noisy_selection on the same pickle
+    gets the same stars. returns (selected, n_available = mask.sum()).
+    """
+    idx = np.flatnonzero(mask)
+    rng = np.random.default_rng(member_subsample_seed) if rng is None else rng
+    selected = np.zeros(len(mask), dtype=bool)
+    selected[rng.choice(idx, size=min(n, len(idx)), replace=False)] = True
+    return selected, len(idx)
+
+
+def noisy_selection(data_dict, noise, sfx='', ontrack=True, verbose=True):
+    """
+    the stars a noisy (mock-observation) case fits, full length (CoM/luminous ordering). this is THE
+    selection: gmm.py, results.py, pa5_caution.py, appendix.py and single_component_comparisons_mockobs.py
+    all call it. the stream is already in the straightened observed frame, with binary orbital motion
+    in the '_primaries' coords, and catalog photometry + one noise draw painted on (final_datasets.py). then:
+      1. the pool (no noise involved): cut_for_catalog_photometry{sfx} (unbound & trim & nonrem)
+         & catalog-matched & Gaia pm error < 0.5 mas/yr & a good RV error:
+           'via', 'via10hr': rverr < 5 km/s.
+           'desi': rverr_desi finite and < 10 km/s, i.e. one of the 679 brightest in catalog G, which
+                   got Jarvis+26's V_ERRs rank for rank.
+      2. the on-track cut, on the observed residuals (observed_residuals: true + the saved noise draw):
+           'desi': jarvis_ontrack, |dphi2| < 6 deg, |dpm_phi1|, |dpm_phi2| < 2 mas/yr, |dv_gsr| < 30 km/s.
+           'via', 'via10hr': |dv_gsr| < 30 km/s only (identical to ontrack_velocity_<noise>{sfx}).
+      3. 'desi' only: a random N_jarvis_members (608) of what's left (random_n, fixed seed), so every DESI
+         fit sees as many stars as Jarvis+26 have members. random rather than the brightest, because
+         Jarvis' 71 contaminants aren't preferentially faint: dropping the faintest would leave errors
+         smaller than their members'. prints if fewer than 608 are left.
+    ontrack=False returns step 1 only, for redrawing the noise yourself (then apply jarvis_ontrack and
+    random_n to each draw).
+    """
+    if noise not in ('desi', 'via', 'via10hr'):
+        raise ValueError("noise must be 'desi', 'via' or 'via10hr', got %r" % (noise,))
+    nd = data_dict['noise_catalog_photometry'+sfx]
+    cut = data_dict['cut_for_catalog_photometry'+sfx]
+    matched_full = np.zeros(len(cut), dtype=bool)
+    matched_full[cut] = data_dict['matched_to_catalog_photometry'+sfx]
+
+    good_pm = nd['pm_err_gaia']*(u.microarcsecond/u.yr).to(u.mas/u.yr) < 0.5 #<-- mas/yr. avoid crazy cocoon inflation due to bad gaia pms.
+    rverr = nd['rverr_'+noise]
+    with np.errstate(invalid='ignore'):
+        good_RV = rverr < (10. if noise=='desi' else 5.) #<-- km/s. NaN (no error for this survey) fails it
+    pool = cut & matched_full & good_pm & good_RV & data_dict['nonrem']
+    if not ontrack:
+        return pool
+
+    observed = observed_residuals(data_dict, noise, sfx)
+    if noise != 'desi':
+        with np.errstate(invalid='ignore'):
+            return pool & (np.abs(observed['v_gsr']) < jarvis_ontrack_max['v_gsr'])
+
+    use, n_left = random_n(pool & jarvis_ontrack(observed), N_jarvis_members) #<-- a random 608 (not the brightest, whose V_ERRs would be smaller than jarvis' members')
+    if verbose and n_left < N_jarvis_members:
+        print("noisy_selection: only %i stars pass the DESI on-track cut (of %i with DESI errors), fewer than the %i Jarvis+26 members"
+              % (n_left, pool.sum(), N_jarvis_members))
+    return use
 
 # %%
 ### helper functions here:
@@ -833,18 +937,6 @@ if __name__=="__main__": #<-- uncomment + tab when i want to run something that 
                 # noise_dict = data_dict['noise']
 
                 phot = data_dict['catalog_photometry'+sfx]
-                cut =  data_dict['cut_for_catalog_photometry'+sfx] #<-- this is unbound & trim_new[_primaries] & nonrem (no velocity cut).
-                ontrack = data_dict['ontrack_velocity_'+noise+sfx] #<-- |true v_gsr + this survey's noise draw| < 30 km/s (after noise, as jarvis+26)
-                matched_flag = data_dict['matched_to_catalog_photometry'+sfx]
-
-
-                ### building out the full matched array so I can 
-                #   combine it in the 'use' business.
-                matched_full = np.full(len(cut), fill_value = False)
-                matched_full[cut] = matched_flag
-
-
-
                 noise_dict = data_dict['noise_catalog_photometry'+sfx]
 
 
@@ -878,35 +970,10 @@ if __name__=="__main__": #<-- uncomment + tab when i want to run something that 
                 use = trim_new & unbound
             
             
-            if noise is not None: #<-- semi-realistic observations case; throw out remnants, things outside a painted on stellar population, with unacceptable viamock errors ...
-                
-                cf = (u.microarcsecond/u.yr).to(u.mas/u.yr)
-                good_pm = noise_dict['pm_err_gaia']*cf < 0.5 #<-- mas/yr. avoid crazy cocoon inflation due to bad gaia pms. 
-                
-                if noise in ['via', 'via10hr']:
-                    good_RV = rverr<5.0 #km/s #<--- pretty happy with how this mag distribution comes out...
-                    # use = trim_new & unbound & alive & nonrem & acceptable_G & good_pm & good_RV
-
-
-                
-                if noise=='desi':
-                    ### IN THIS CASE I WANT TO ONLY USE THE BRIGHTEST N_jarvis STARS!!! 
-                
-                    particle_IDs = np.arange(0, len(phot['mG']), 1).astype(int)
-
-                    
-                    bright_ordering = np.argsort(phot['mG']) #<-- nans have moved to the end
-                    ordered_IDs = particle_IDs[bright_ordering]
-                    used_IDs = ordered_IDs[:N_jarvis]
-
-                    top_N_jarvis = np.isin(particle_IDs, used_IDs)
-
-                    good_RV = (top_N_jarvis) & (rverr<10.) #km/s
-                    # use = trim_new & unbound & alive & nonrem & good_pm & good_RV#<-- no acceptable G range for DESI errors. 
-
-
-
-                use = cut & matched_full & good_pm & good_RV & nonrem & ontrack #<--- do I ...need nonrem???? (no: cut has it)
+            if noise is not None: #<-- semi-realistic observations case: catalog-matched, good errors, on-track on the
+                #   OBSERVED residuals; for desi the Jarvis+26 on-track cuts (phi2, PMs, v_gsr) and then the
+                #   N_jarvis_members brightest. see noisy_selection.
+                use = noisy_selection(data_dict, noise, sfx)
 
 
 
