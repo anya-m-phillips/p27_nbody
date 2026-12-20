@@ -77,9 +77,9 @@ def trim_obstream_percentile(sc, p=[1,99],
 
 def survey_noise(mG, mz, log_Teff, rng):
     """
-    DESI / Via (1 hr, 10 hr) RV errors and Gaia DR3 position + PM errors from
+    DESI / Via (1 hr) RV errors and Gaia DR3 position + PM errors from
     apparent mags (+ log_Teff for viamock), and one noise draw from each.
-    draw order on `rng` is via, via10hr, desi, pm_phi1, pm_phi2, phi1, phi2 --
+    draw order on `rng` is via, desi, pm_phi1, pm_phi2, phi1, phi2 --
     don't reorder, or every downstream realization changes.
     """
     # rverr_desi = noise.desi_RVerr(zmag=mz, feh=-2.0)
@@ -96,17 +96,7 @@ def survey_noise(mG, mz, log_Teff, rng):
         ### could also add seeing, airmass, moon, etc.
     )
 
-    rverr_via_10hr = np.full(len(mG), fill_value = np.nan)
-    rverr_via_10hr[acceptable_G_viamock] = noise.via_RVerr(
-        G = mG[acceptable_G_viamock],
-        feh=-2.0,
-        log_Teff=log_Teff[acceptable_G_viamock],
-        exptime_s=int(3600*10),
-        nexp=10
-    )
-
     vgsr_noise_via = rng.normal(0, rverr_via)
-    vgsr_noise_via_10hr = rng.normal(0, rverr_via_10hr)
     vgsr_noise_desi = rng.normal(0, rverr_desi)
 
     pm_err = total_proper_motion_uncertainty(mG, 'dr3') / np.sqrt(2) #<-- we'll add some in two dimensions
@@ -127,8 +117,6 @@ def survey_noise(mG, mz, log_Teff, rng):
         'rverr_via': rverr_via, #<-- the rv uncertainties
         'rverr_desi': rverr_desi, #<-- the rv uncertainties
         'pm_err_gaia': pm_err, #<-- pm uncertainty ( total / sqrt2 ), microarcsec/yr
-        'rverr_via10hr':rverr_via_10hr,
-        'v_gsr_via10hr':vgsr_noise_via_10hr
         }
     return noise_dict, acceptable_G_viamock
 
@@ -169,12 +157,15 @@ masses = ['lm','hm']
 rvirs = [0.75, 1.5, 3, 6]
 
 
-def build_data_dict(orbit, prepared, catalog, rng):
+def build_data_dict(orbit, prepared, catalog=None, rng=None, mock_obs=True):
     """
     everything after loading one sim: observed-frame coords, straightening, the percentile
-    trims, isochrone photometry + noise, and catalog photometry + noise (once per trim).
-    `prepared` is the (core, data_dict, CMdict, lumdict, inMW, trim) tuple from 
+    trims, and (mock_obs=True only) isochrone photometry + noise and catalog photometry + noise
+    (once per trim).
+    `prepared` is the (core, data_dict, CMdict, lumdict, inMW, trim) tuple from
     simspect.prepare_nbody_data[_anycopy/_supplemental]; `catalog` is noise.load_gaia_catalog(orbit).
+    mock_obs=False (everything but the main grid's gd1): stop after the straightening, so no
+    photometry / noise keys and nothing drawn; catalog and rng aren't used and can be None.
     draws on `rng` in the order described in the readme. returns data_dict, updated in place.
     """
     core, data_dict, CMdict, lumdict, inMW, trim = prepared
@@ -225,49 +216,19 @@ def build_data_dict(orbit, prepared, catalog, rng):
 
 
     # print("straightening with polynomial")
-    sc_straighter = simspect.poly_straightening(sc, tc=[inMW_na, trim_new], degree=8) #<-- provide tc (trim criteria) so that the fitter doesn't lock to outliers but they're still included in the dataset. can exclude them later.
-    sc_straighter_primaries = simspect.poly_straightening(sc_primaries, tc=[inMW_na, trim_new], degree=8) #<-- *not trim_new_primaries.
+    sc_straighter = simspect.poly_straightening(sc, tc=[inMW_na, trim_new], degree=5) #<-- provide tc (trim criteria) so that the fitter doesn't lock to outliers but they're still included in the dataset. can exclude them later.
+    sc_straighter_primaries = simspect.poly_straightening(sc_primaries, tc=[inMW_na, trim_new], degree=5) #<-- *not trim_new_primaries.
 
-
-
-
-
-    ##### GETTING A HANDLE ON THE CM VS PRIMARY TREATMENT FOR WHAT PROPER MOTIONS 
-
-    # use = unbound & trim_new
-    # fig, ax = plt.subplots(figsize=[9,3])
-    # ax.scatter(sc_straighter['phi1'][use], sc_straighter['v_gsr'][use], 
-    #             c='k', s=.01)
-    # ax.set_xlim(-20,20)
-
-    #   THE BINARIES GET: 
-    # fig, ax = plt.subplots()
-    # nsin = data_dict['nsingles']
-
-    # ## plot binaries
-    # ts = trim_new[:nsin] #<-- note that the "trim" criteria with primary treatment will be different from the CM treatment and therefore also change depending on the PM treatment. 
-    # tb = trim_new[nsin:] #<-- note that the "trim" criteria with primary treatment will be different from the CM treatment and therefore also change depending on the PM treatment. 
-
-    # if PM_treatment=='primary':
-    #     ax.set_title("binaries have instantaneous proper motion")
-    # if PM_treatment=='CoM':
-    #     ax.set_title("binaries have cm proper motion")
-    # ax.scatter(sc_straighter_primaries['v_gsr'][nsin:][tb], sc_straighter_primaries['pm_phi2'][nsin:][tb],
-    #            c='k', label='binaries')
-
-    # ## plot singles
-    # ax.scatter(sc_straighter_primaries['v_gsr'][:nsin][ts], sc_straighter_primaries['pm_phi2'][:nsin][ts],
-    #            c='tomato', label='single stars')
-    # ax.set_xlabel(r'$\Delta v_{\rm GSR}~[\rm km~s^{-1}]$')
-    # ax.set_ylabel(r'$\Delta \mu_{\phi_2}~[\rm mas~yr^{-1}]$')
-    # ax.set_ylim(-0.45, 0.45)
-    # ax.set_xlim(-20,20)
-    # ax.legend(loc='upper left', bbox_to_anchor=(1,1))
 
     # print("saving straightened coords")
     data_dict['sc_straighter'] = sc_straighter # <--- same length as coords_obs. 
     data_dict['sc_straighter_primaries'] = sc_straighter_primaries
-    ###### get noise: 
+
+    data_dict['mock_obs'] = mock_obs
+    if not mock_obs: #<-- noiseless products only (every grid orbit but gd1, and the supplemental sims)
+        return data_dict
+
+    ###### get noise:
     
 
     #   "rigorous" and solid way to get photometry by mapping zams masses to 
@@ -358,28 +319,34 @@ def build_data_dict(orbit, prepared, catalog, rng):
         #   for DESI (|phi2| < 6 deg, |pm| < 2 mas/yr on the observed residuals) and keeping a random 608 of those that
         #   pass, is gmm.noisy_selection, made from the residuals + this noise draw at fit time.)
         vgsrs = data_dict['sc_straighter'+suffix]['v_gsr']
-        for survey in ['desi', 'via', 'via10hr']:
+        for survey in ['desi', 'via']:
             with np.errstate(invalid='ignore'):
                 data_dict['ontrack_velocity_'+survey+suffix] = np.abs(vgsrs + noise_dict_cat['v_gsr_'+survey]) < 30.0
     return data_dict
 
-datapath='/n/netscratch/conroy_lab/Lab/amphillips/p27_data_dicts/' #<-- dump everything in scratch until I figure out how large the files will be all together...
+datapath='/n/holystore01/LABS/itc_lab/Users/amphillips/p27_data_dicts/' #<-- holystore (permanent), not netscratch
+mock_obs_orbits = ['gd1'] #<-- main-grid orbits that get mock observations (photometry + noise). the supplemental sims never do.
 def dump_data_dict(data_dict, name, rvir):
     """pickle to <datapath>/<name>_<rvir:.2f>.pickle. name is the orbit for the grid, the sim name for supplemental sims."""
     with open(datapath+'%s_%.2f.pickle'%(name, rvir), 'wb') as handle:
         pickle.dump(data_dict, handle, protocol=pickle.HIGHEST_PROTOCOL)
 
 
-### which sims to (re)make: the main grid, the supplemental sims (simspect.supplemental_sims), or both.
-#   parse_known_args so this still runs as a notebook (default 'all').
+### which pickles to (re)make: any of the main grid, the supplemental sims (simspect.supplemental_sims)
+#   and the real Jarvis+26 data, e.g. `--which grid jarvis`. parse_known_args so this still runs
+#   as a notebook (default 'all').
 parser = argparse.ArgumentParser()
-parser.add_argument('--which', choices=['all', 'grid', 'supplemental','jarvis'], default='all')
-# supplemental sims only: which sims and which copies. copy 0 -> <sim>_<rvir>.pickle, copy k -> <sim>_copy<k>_<rvir>.pickle
+parser.add_argument('--which', nargs='+', choices=['all', 'grid', 'supplemental','jarvis'], default=['all'])
+# supplemental sims only: which sims and which copies.
+#   default (no --copies): the first copy of 0..4 that reaches the present day, pickled as <sim>_<rvir>.pickle
+#     (gd1_2xN_dense copy 0 has lost its present day, so it's copy 1 there). the copy used is data_dict['copy'].
+#   --copies k [k ...]: exactly those copies. copy 0 -> <sim>_<rvir>.pickle, copy k -> <sim>_copy<k>_<rvir>.pickle
 parser.add_argument('--sims', nargs='+', default=list(simspect.supplemental_sims))
-parser.add_argument('--copies', nargs='+', type=int, default=[0])
+parser.add_argument('--copies', nargs='+', type=int, default=None)
 args, _ = parser.parse_known_args()
+which = {'grid', 'supplemental', 'jarvis'} if 'all' in args.which else set(args.which)
 
-if args.which in ['all', 'grid']:
+if 'grid' in which:
     print("beginning loop...")
     for ii, orbit in enumerate(orbits): #<--- this i can do later i think. 
         # if orbit !='gd1': #<-- hello me coming back and redoing this later..
@@ -420,7 +387,8 @@ if args.which in ['all', 'grid']:
         tidal_boundary = 2.0
 
         print(orbit)#, ": orbital phase = ", orbital_phase, "; using boundary of %.1f rtid"%tidal_boundary) #<--- init orbital phase, not actually what i want to use!!
-        t = noise.load_gaia_catalog(orbit)
+        mock_obs = orbit in mock_obs_orbits
+        t = noise.load_gaia_catalog(orbit) if mock_obs else None
 
 
         for rvir_index in tqdm(range(4)):
@@ -436,25 +404,30 @@ if args.which in ['all', 'grid']:
                     include_photometry=False, N_rtid_boundary = tidal_boundary, #<--- not sure what i'm going to use for tthis: 
                     verbose=False #<-- just prints which copy
                 )
-            data_dict = build_data_dict(orbit, (core, data_dict, CMdict, lumdict, inMW, trim), t, rng)
+            data_dict = build_data_dict(orbit, (core, data_dict, CMdict, lumdict, inMW, trim), t, rng, mock_obs=mock_obs)
+            data_dict['copy'] = copy
             dump_data_dict(data_dict, orbit, rvirs[rvir_index])
 
-#### SUPPLEMENTAL SIMS: copy 0 by default (--sims, --copies). same pipeline (and 2 rtid boundary) as the grid.
-if args.which in ['all', 'supplemental']:
+#### SUPPLEMENTAL SIMS: the first finished copy by default (--sims, --copies). same pipeline (and 2 rtid boundary)
+#   as the grid, but noiseless products only: no mock observations, so no rng.
+if 'supplemental' in which:
     print("supplemental sims...")
     for sim in args.sims:
         sim_info = simspect.supplemental_sims[sim]
         orbit = sim_info['orbit']
-        for copy in args.copies:
-            rng_supplemental = np.random.default_rng(seed=42) #<-- own generator per sim/copy, so its noise draw doesn't depend on what ran before it.
+        # default: one pass over every copy, keep the first finished one. explicit --copies: each copy on its own.
+        copy_runs = [[0,1,2,3,4]] if args.copies is None else [[c] for c in args.copies]
+        for copies in copy_runs:
             prepared, path, apo, age, init_displacement, copy = simspect.prepare_nbody_data_supplemental(
-                sim, copies=[copy], include_photometry=False, N_rtid_boundary=2.0, verbose=True
+                sim, copies=copies, include_photometry=False, N_rtid_boundary=2.0, verbose=True
             )
-            data_dict = build_data_dict(orbit, prepared, noise.load_gaia_catalog(orbit), rng_supplemental)
-            dump_data_dict(data_dict, sim if copy==0 else sim+"_copy%i"%copy, sim_info['rvir'])
+            data_dict = build_data_dict(orbit, prepared, mock_obs=False)
+            data_dict['copy'] = copy
+            name = sim if (args.copies is None or copy==0) else sim+"_copy%i"%copy
+            dump_data_dict(data_dict, name, sim_info['rvir'])
 
 
-if args.which in ['all','jarvis']:
+if 'jarvis' in which:
     print("jarvis+26 data")
     # also making a data_dict for the jarvis table so that I can run my fit on that data and 
     # make sure i get consitent-ish parameters. 
@@ -506,7 +479,7 @@ if args.which in ['all','jarvis']:
     data_dict_jarvis = {"sc_straighter":sc_jarvis, "errors":errors_jarvis} #<-- sc_straighter matches the n-body pickles' key
     data_dict_jarvis['p_contam'] = t_jarvis['P_CONTAMINANT']
 
-    filename = "/n/netscratch/conroy_lab/Lab/amphillips/p27_data_dicts/jarvis26.pickle"
+    filename = datapath+"jarvis26.pickle"
     with open(filename, 'wb') as handle:
             pickle.dump(data_dict_jarvis, handle, protocol=pickle.HIGHEST_PROTOCOL)
 

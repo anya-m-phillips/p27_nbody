@@ -8,8 +8,14 @@ nibauer_gd1.pdf
 /for_jake/*
 /data/for_jake_truth
 
-/plots/scratch
-/plots/.ipynb_checkpoints
+
+/paper/plots/scratch
+/paper/plots/.ipynb_checkpoints
+/paper/__pycache__
 /.ipynb_checkpoints
 /claude_diagnostics
 /scripts/__pycache__
+
+
+/logs
+/data/gmm_tables/old

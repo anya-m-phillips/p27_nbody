@@ -125,12 +125,12 @@ def noisy_selection(data_dict, noise, sfx='', ontrack=True, verbose=True):
     in the '_primaries' coords, and catalog photometry + one noise draw painted on (final_datasets.py). then:
       1. the pool (no noise involved): cut_for_catalog_photometry{sfx} (unbound & trim & nonrem)
          & catalog-matched & Gaia pm error < 0.5 mas/yr & a good RV error:
-           'via', 'via10hr': rverr < 5 km/s.
+           'via': rverr < 5 km/s.
            'desi': rverr_desi finite and < 10 km/s, i.e. one of the 679 brightest in catalog G, which
                    got Jarvis+26's V_ERRs rank for rank.
       2. the on-track cut, on the observed residuals (observed_residuals: true + the saved noise draw):
            'desi': jarvis_ontrack, |dphi2| < 6 deg, |dpm_phi1|, |dpm_phi2| < 2 mas/yr, |dv_gsr| < 30 km/s.
-           'via', 'via10hr': |dv_gsr| < 30 km/s only (identical to ontrack_velocity_<noise>{sfx}).
+           'via': |dv_gsr| < 30 km/s only (identical to ontrack_velocity_<noise>{sfx}).
       3. 'desi' only: a random N_jarvis_members (608) of what's left (random_n, fixed seed), so every DESI
          fit sees as many stars as Jarvis+26 have members. random rather than the brightest, because
          Jarvis' 71 contaminants aren't preferentially faint: dropping the faintest would leave errors
@@ -138,8 +138,11 @@ def noisy_selection(data_dict, noise, sfx='', ontrack=True, verbose=True):
     ontrack=False returns step 1 only, for redrawing the noise yourself (then apply jarvis_ontrack and
     random_n to each draw).
     """
-    if noise not in ('desi', 'via', 'via10hr'):
-        raise ValueError("noise must be 'desi', 'via' or 'via10hr', got %r" % (noise,))
+    if noise not in ('desi', 'via'):
+        raise ValueError("noise must be 'desi' or 'via', got %r" % (noise,))
+    if 'noise_catalog_photometry'+sfx not in data_dict:
+        raise KeyError("this pickle has no mock observations (final_datasets.py only makes them for the "
+                       "orbits in its mock_obs_orbits, main grid only)")
     nd = data_dict['noise_catalog_photometry'+sfx]
     cut = data_dict['cut_for_catalog_photometry'+sfx]
     matched_full = np.zeros(len(cut), dtype=bool)
@@ -193,7 +196,7 @@ def measurement_errors(noise_dict, noise, distances, keys):
     memberships there are computed with the same errors the fit used.
 
     noise_dict : a saved noise dict (noise_catalog_photometry[_primaries])
-    noise      : 'via', 'via10hr' or 'desi' -- picks rverr_<noise>
+    noise      : 'via' or 'desi' -- picks rverr_<noise>
     distances  : CoM heliocentric distances, a Quantity
 
     - phi2: 0. Gaia position errors are ~1e-5 deg against ~0.1-1 deg stream
@@ -789,7 +792,7 @@ def bic(lnL0, k, N):
 # %%
 if __name__=="__main__": #<-- uncomment + tab when i want to run something that imports this! 
     print("defining data path/where to put tables")
-    datapath = '/n/netscratch/conroy_lab/Lab/amphillips/p27_data_dicts/'
+    datapath = '/n/holystore01/LABS/itc_lab/Users/amphillips/p27_data_dicts/'
     table_path = "/n/home02/amphillips/p27_nbody/data/gmm_tables/"
 
 
@@ -798,7 +801,7 @@ if __name__=="__main__": #<-- uncomment + tab when i want to run something that 
     print("deciding on case")
     make_plots=True
     constrain_widths=False
-    noise = 'via' # <-- None or 'via' or 'desi' or 'via10hr'
+    noise = 'via' # <-- None or 'via' or 'desi'
     include_binaries=True
     supplemental=False #<-- True: fit the supplemental sims (simspect.supplemental_sims) instead of the grid; table gets '_supplemental'
     jarvis_data=False #<-- True: fit the real Jarvis+26 DESI GD-1 members (jarvis26.pickle from final_datasets.py --which jarvis) with their own errors. table is 'jarvis26[_constrained]'
@@ -825,6 +828,10 @@ if __name__=="__main__": #<-- uncomment + tab when i want to run something that 
         if (noise is not None) or include_binaries:
             print("jarvis data: overriding noise=%s, include_binaries=%s -> None, False" % (noise, include_binaries))
         noise, include_binaries = None, False
+
+    if supplemental and noise is not None:
+        raise ValueError("the supplemental sims have no mock observations (final_datasets.py makes them for the "
+                         "main grid's gd1 only), so --supplemental needs --noise None")
 
     if noise is None:
         cd0 = 'noiseless'
@@ -892,7 +899,9 @@ if __name__=="__main__": #<-- uncomment + tab when i want to run something that 
         runs = [(sim, info['orbit'], info['rvir']) for sim, info in simspect.supplemental_sims.items()]
     else:
         runs = [(orbit, orbit, rvir) for orbit in orbits for rvir in rvirs]
-    if noise=='desi': #<-- for DESI, only look at GD-1, just for the jarvis comparison. other streams don't seem to have enough surviving members for this to work.
+    if (not supplemental) and ((noise is not None) or include_binaries):
+        ### main grid: mock observations (final_datasets.py makes them for gd1 only) and the binaries
+        #   cases are GD-1 only. every orbit gets noiseless_CoM. the supplemental sims get both noiseless cases.
         runs = [run for run in runs if run[1]=='gd1']
     if jarvis_data:
         runs = [('jarvis26', 'gd1', np.nan)] #<-- one "sim", no rvir (Rvir0 = nan in the table)
@@ -961,9 +970,7 @@ if __name__=="__main__": #<-- uncomment + tab when i want to run something that 
             #   orbital motion included for binaries cases. same for noisy cases,
             #   since the catalog photometry was matched within the same trim.
             trim_new = data_dict['trim_new'+sfx]
-
-            alive = data_dict['alive']
-            acceptable_G = data_dict['acceptable_G'] #<-- this is only for isochrone-based. not for catalog-based, where everything is OK (i think; would be good to verify.)
+            # (alive / acceptable_G, the isochrone-based masks, are only in the mock-observation pickles, and unused here.)
 
 
             if noise is None: #<-- raw N-body case; only care that stuff is within the percentile trim and unbound from the cluster
@@ -1122,7 +1129,7 @@ if __name__=="__main__": #<-- uncomment + tab when i want to run something that 
 
 
         if make_plots==True:
-            plot_path = '/n/netscratch/conroy_lab/Lab/amphillips/p27_sanity_plots/'
+            plot_path = '/n/holystore01/LABS/itc_lab/Users/amphillips/p27_sanity_plots/' #<-- keep in step with run.sh's SANITY_PLOTS
                 
                 
             ##### This will be re-calculated later, in results.py using the parameters that i save to a table now. 

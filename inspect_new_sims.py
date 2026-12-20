@@ -160,10 +160,13 @@ def prepare_nbody_data_anycopy(orbit, stellar_pop='lm', rvir_index=0, copies=ran
 #   can't find them. each has its own stellar population re-drawn from the IMF (neither
 #   'lm' nor 'hm'), but the same orbit, age and init_displacement as the grid's `orbit`.
 #   5 copies each, in <supplemental_base_path><sim>/<copy>/.
-supplemental_base_path = '/n/netscratch/conroy_lab/Lab/amphillips/extended_grid/' #<-- netscratch! 90-day purge.
+#   the holystore copy is what survived the netscratch purge (Globus, 14 Dec 2026): gd1_2xbinaries has no
+#   data.0 in any copy (so m0_zams is NaN), and gd1_2xN_dense copy 0 has no present day (use copies 1-4).
+supplemental_base_path = '/n/holystore01/LABS/itc_lab/Users/amphillips/extended_grid/'
 supplemental_sims = {
     'gd1_2xbinaries': {'orbit':'gd1', 'rvir':1.5}, #<-- binary fraction ~doubled: 4491 binaries in 14999 stars
     'gd1_2xN_dense':  {'orbit':'gd1', 'rvir':3.0}, #<-- 30000 stars (5295 binaries), same binary demographics
+    # 'gd1_2xN' (rvir0 = 6 pc) is no longer run.
 }
 
 def retrieve_supplemental_sim_info(sim, copy=0):

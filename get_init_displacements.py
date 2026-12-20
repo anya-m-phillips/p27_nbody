@@ -137,7 +137,7 @@ ax.set_xlim(0,21)
 ax.set_ylim(0,1)
 ax.set_xlabel(r'$r_{\rm{peri}}~\rm[kpc]$', fontsize=25)
 ax.set_ylabel(r'$e$', fontsize=25)
-plt.savefig('plots/orbit_summary.pdf', dpi=300, bbox_inches='tight')
+plt.savefig('/n/home02/amphillips/p27_nbody/paper/plots/scratch/orbit_summary.pdf', dpi=300, bbox_inches='tight')
 # %%
 
 
