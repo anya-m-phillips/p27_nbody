@@ -43,7 +43,7 @@ missing_epoch_err = 1e4   # km/s: the "error" on an epoch a star doesn't have, s
 
 #---------------------------------------------------------------------#
 #   multi-epoch likelihood (derivation: memos/multiepoch_likelihood/)    #
-#   copies of appendix.py's (importing appendix would run that notebook) #
+#   (the only copy now: dispersion_summary.py's was removed, 21 Dec 2026) #
 #---------------------------------------------------------------------#
 def multiepoch_nll_per_star(v, v_err, mu, sigma_stream, sigma_binary, shared_stream=True, xp=np):
     """

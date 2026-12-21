@@ -18,33 +18,50 @@
 #       sigma_dvr per phi1 bin (sigma_dvr_L / _M / _R = (-60,-40], (-40,-20], (-20,0] deg) and one shared
 #       sigma_binary, for each of several draws ('draw' column). pooled = every draw's samples concatenated (each
 #       draw has the same number, so equal weight), and the median and sum_q percentiles of that.
-#     - rejecting RV-variable stars, Via errors, every star with a ~5 yr second epoch (appendix.py section B,
-#       f_repeat = 1): the median and sum_q percentiles over appendix.py B4's 50 RV-noise redraws.
-#     - the truth: std of the noiseless CoM v_gsr of that same Via sample (B4's S_true; one number for the whole
+#     - rejecting RV-variable stars: Via-like mock observations, every star with two RV epochs ~5 yr apart, made
+#       here in cells R1-R2. the median and sum_q percentiles over R2's RV-noise draws.
+#     - the truth: std of the noiseless CoM v_gsr of that same Via sample (R2's S_true; one number for the whole
 #       stream, not per phi1 bin).
-# reads only the three tables above, no pickles. output: plots/dispersion_summary.pdf
+# with rerun_via = False (the default) it reads only saved tables, no pickles (it still imports gmm / paf / petar,
+#   so it needs petar_env). output: plots/dispersion_summary.pdf
 
 # %%
-import numpy as np
-from astropy.table import Table
-import matplotlib.pyplot as plt
-
+import sys
 repo_path = "/n/home02/amphillips/p27_nbody"
 script_path = repo_path+"/scripts"
+sys.path.append(script_path)
+sys.path.append(repo_path) #<-- for gmm (this script is in paper/)
+
+import os
+import pickle
+import numpy as np
+import petar
+from scipy.optimize import minimize
+import astropy.units as u
+from astropy.table import Table
+import matplotlib.pyplot as plt
+from tqdm import tqdm
 plt.style.use(script_path+'/vedant.mplstyle')
 
+import PETAR_ANALYSIS_FUNCTIONS as paf
+import gmm
+from gmm import pack_params, unpack_params, nll_flat
+
+datapath = '/n/holystore01/LABS/itc_lab/Users/amphillips/p27_data_dicts/' #<-- the pickles (only read when rerun_via = True)
+table_path = repo_path+"/data/gmm_tables/"
 plot_path = repo_path+"/paper/plots/"
 jake_samples_path = repo_path+"/data/jake_samples/"
 resamp_dir = repo_path+"/data/noise_resampling/" #<------- THIS IS OK FOR DESI-LIKE STUFF BUT NOT NECESSARILY VIA YET
+
+rvirs = [0.75, 1.5, 3, 6] #<-- also the grid's rvir_index order (0-3)
 
 # %%
 #=====================================================================#
 #   settings + literature values                                     #
 #=====================================================================#
 sum_rvir = 3                 #<-- [pc] the samples exist for 0.75 and 3
-sum_q = (16, 84)             #<-- percentiles for our error bars (pooled NUTS samples; B4's noise redraws)
+sum_q = (16, 84)             #<-- percentiles for our error bars (pooled NUTS samples; R2's noise draws)
 show_truth_line = True       #<-- dotted horizontal line at the truth across our cases
-flag_file = resamp_dir+"via_noise_flag_avg_frepeat1_resampled_n50_dt5yr_sd0.5yr.fits" #<-- appendix.py B4's output
 nuts_file = jake_samples_path+"sigma_binary_rvir%g_post.fits" % sum_rvir
 sum_1ep_survey = 'desi'      #<-- whose noise draws the one-epoch point uses
 rs_1ep_file = resamp_dir+"%s_noise_1comp_resampled_n50.fits" % sum_1ep_survey #<-- single_component_comparisons_mockobs.py
@@ -58,6 +75,162 @@ nib26_bins = [(1.7, 1.2, 1.2), (4.8, 1.2, 0.7), (3.7, 1.8, 1.2)] #<-- sigma_Delt
 nib26_sb = (2.6, 1.4, 1.2)                                       #<-- sigma_binary
 jarvis26_ts = (2.49, 0.28, 0.28)                                 #<-- thin-stream sigma_v_gsr
 gialluca21 = (2.1, 0.3, 0.3)                                     #<-- velocity dispersion
+
+# %%
+#=====================================================================#
+#   R1. VIA MOCK OBSERVATIONS, rejecting RV variables: settings + functions
+#=====================================================================#
+# the "rejecting RV variables" point:
+#   1. the sample: every star gmm.py's via case fits with binary orbits (gmm.noisy_selection(dd, 'via', '_primaries'):
+#      catalog-matched, good Gaia PMs, Via 1 hr rverr < 5 km/s, |v_gsr| < 30 km/s on the saved single-epoch draw).
+#      a binary is one source.
+#   2. two RV epochs per star, t = 0 and t ~ N(dt_mean_yr, dt_sd_yr). singles sit at their noiseless CoM v_gsr;
+#      binaries move on a Keplerian RV curve about it, from their petar orbit (semi, ecc, masses; random
+#      inclination, periapsis argument and phase: paf.get_orbital_params_from_binaries + paf.get_rvs).
+#   3. each epoch gets a noise draw, N(0, rverr_via).
+#   4. stars whose two epochs disagree are flagged as RV variable and removed: chi^2 of the epochs about their
+#      mean, p < 0.1 (paf.get_detections, as in the science book).
+#   5. one gaussian (with errors, so the width is intrinsic) on the rest's two-epoch means, error rverr/sqrt(2).
+# steps 2-5 are repeated n_draws times on the same stars: every draw has new binary orientations and orbital phases,
+#   epoch times and noise (each binary's petar orbit, i.e. semi-major axis, eccentricity and masses, is the sim's).
+#   the figure plots the median and sum_q percentiles of the width over those draws. so the error bar includes
+#   which fast binaries the chi^2 test happens to catch, which moves the answer by more than the noise alone does.
+dt_mean_yr = 5.0   # [yr] the second epoch, ~ N(dt_mean_yr, dt_sd_yr)
+dt_sd_yr = 6./12.  #<-- 6 months: the same as the for_jake/ catalogs' ~5 yr epoch (appendix.py's jake_epochs_yr)
+n_draws = 50       # draws of the mock observations (steps 2-5)
+via_seed = 2028    #<-- default_rng([via_seed, rvir_index]) makes every draw at that rvir0
+rerun_via = False  #<-- True: remake the table below (a few min; reads every GD-1 pickle + the petar binaries)
+via_file = resamp_dir+"via_rejecting_variables_n%i_dt%gyr_sd%gyr.fits" % (n_draws, round(dt_mean_yr, 2), round(dt_sd_yr, 2))
+
+
+def fit_one_gaussian(v, e):
+    """
+    one gaussian in v with per-star 1 sd errors e (Powell on gmm.nll_flat, min_components=1).
+    returns mu, sigma (sigma intrinsic, i.e. deconvolved with e).
+    """
+    theta0 = pack_params(np.array([]), np.zeros((1, 1)), np.array([[np.std(v)]]))
+    res = minimize(nll_flat, x0=theta0, args=(v[:, None], 1, e[:, None]), method='Powell',
+                   options={'maxiter': 100000, 'maxfev': 100000})
+    _, mu, sig = unpack_params(res.x, K=1, min_components=1)
+    return mu[0, 0], sig[0, 0]
+
+
+def load_present_day_binaries(dd, rvir, orbit='gd1', stellar_pop='hm', copies=range(5)):
+    """
+    (a copy of appendix.py's, which A1 uses: change both together.)
+    the petar Binary object of the snapshot the pickle was built from, rows in the same order as the
+    pickle's binaries (rows nsingles: of CoM/luminous). pickles built after 15 Nov 2026 carry it as
+    dd['binaries']; for older ones, take the first grid copy whose present-day data.<age/10>.binary has
+    the same binaries as the pickle (same number, same p1 ids in the same order). either way that's checked.
+    """
+    ns, nb = dd['nsingles'], dd['nbinaries']
+    p1_ids = dd['IDs'][ns:ns+nb] #<-- top-level IDs are [singles, binary p1, binary p2]
+
+    def matches(b):
+        return len(b.mass) == nb and np.array_equal(b.p1.id, p1_ids)
+
+    if 'binaries' in dd:
+        if not matches(dd['binaries']):
+            raise ValueError("dd['binaries'] doesn't line up with the pickle's binaries")
+        return dd['binaries']
+
+    grid = paf.extended_grid_info()
+    for copy in copies:
+        path, _, age, _ = grid.retrieve_sim_info(orbit, stellar_pop, rvirs.index(rvir), copy)
+        binary_file = path + "data.%i.binary" % int(age/10)
+        if not os.path.exists(binary_file):
+            continue
+        b = petar.Binary(member_particle_type=petar.Particle, G=petar.G_MSUN_PC_MYR,
+                         interrupt_mode='bse', external_mode='galpy')
+        b.loadtxt(binary_file)
+        if matches(b):
+            return b
+    raise FileNotFoundError("no %s %s rvir %.2f copy has binaries matching the pickle" % (orbit, stellar_pop, rvir))
+
+
+def load_via_sample(rvir):
+    """
+    step 1 above for the GD-1 sim at rvir: the stars, and what step 2 needs from the sim. returns a dict:
+        is_binary  (N_obs,)   bool
+        v_com      (N_obs,)   noiseless CoM v_gsr [km/s] (residual about the track)
+        rverr      (N_obs,)   Via 1 hr RV error [km/s]
+        binaries   the petar Binary object of every binary in the snapshot
+        v_com_bin  noiseless CoM v_gsr of every binary in the snapshot (the RV curves' v0)
+        bin_row    (n_bin,)   the sample's binaries' rows in those two (pickle row j = binary j - nsingles)
+    """
+    with open(datapath+"gd1_%.2f.pickle"%rvir, 'rb') as handle:
+        dd = pickle.load(handle)
+    ns = dd['nsingles']
+    v_com_all = dd['sc_straighter']['v_gsr']
+
+    idx = np.flatnonzero(gmm.noisy_selection(dd, 'via', '_primaries'))
+    is_binary = idx >= ns #<-- CoM/luminous ordering is [singles, binaries]
+    rverr = dd['noise_catalog_photometry_primaries']['rverr_via'][idx]
+    if not np.all(np.isfinite(rverr)):
+        raise ValueError("rvir %.2f: non-finite Via errors in the sample" % rvir)
+    return {'is_binary': is_binary, 'v_com': v_com_all[idx], 'rverr': rverr,
+            'binaries': load_present_day_binaries(dd, rvir), 'v_com_bin': v_com_all[ns:],
+            'bin_row': idx[is_binary] - ns}
+
+
+def observe_two_epochs(s, rng):
+    """
+    steps 2-3 above for the sample s (load_via_sample): (N_obs, 2) observed v_gsr [km/s]. new binary orientations
+    and phases, epoch times and noise from rng every call.
+    """
+    N_obs, b = len(s['rverr']), s['is_binary']
+    orb_params = paf.get_orbital_params_from_binaries(s['binaries'], s['v_com_bin'], rng=rng) #<-- [v0, K, w, phi0, e, P/day]
+    t_obs = np.column_stack([np.zeros(N_obs), rng.normal(dt_mean_yr, dt_sd_yr, size=N_obs) * 365.25]) # [day]
+    v_true = np.repeat(s['v_com'][:, None], 2, axis=1)
+    v_true[b] = paf.get_rvs(orb_params[s['bin_row']], t_obs[b], verbose=False)
+    return v_true + rng.normal(0., 1., size=(N_obs, 2)) * s['rverr'][:, None]
+
+
+def reject_variables(v_epochs, rverr):
+    """
+    steps 4-5 above. v_epochs (N, 2) observed v_gsr, rverr (N,) the error of each epoch.
+    returns mu, sigma_v_gsr (intrinsic), flagged ((N,) bool, True = RV variable, removed).
+    """
+    # get_detections' third argument only feeds its second output (unused here)
+    undet, _ = paf.get_detections(rverr[:, None], v_epochs, np.zeros(len(rverr))*u.km/u.s, bool_arr='undet')
+    flagged = ~undet
+    v_mean, e_mean = v_epochs.mean(axis=1), rverr/np.sqrt(2)
+    mu, sig = fit_one_gaussian(v_mean[~flagged], e_mean[~flagged])
+    return mu, sig, flagged
+
+# %%
+#=====================================================================#
+#   R2. VIA MOCK OBSERVATIONS: make (rerun_via) or load the table     #
+#=====================================================================#
+# output: via_file = data/noise_resampling/via_rejecting_variables_n<n_draws>_dt<..>yr_sd<..>yr.fits, one row per
+#   (Rvir0, draw): N_obs, N_fit (stars kept), n_flagged, n_flagged_bin (of which true binaries), M_vgsr, S_vgsr (the
+#   measurement), S_true (std of the noiseless CoM v_gsr of the N_obs stars: the truth).
+if rerun_via:
+    os.makedirs(resamp_dir, exist_ok=True)
+    via_rows = []
+    for rvir_index, rvir in enumerate(rvirs):
+        rng = np.random.default_rng([via_seed, rvir_index])
+        s = load_via_sample(rvir)
+        N_obs = len(s['rverr'])
+        for d in tqdm(range(n_draws), desc='%.2f pc' % rvir):
+            mu, sig, flagged = reject_variables(observe_two_epochs(s, rng), s['rverr'])
+            via_rows.append({'orbit': 'gd1', 'Rvir0': rvir, 'draw': d, 'N_obs': N_obs, 'N_fit': int((~flagged).sum()),
+                             'n_flagged': int(flagged.sum()), 'n_flagged_bin': int((flagged & s['is_binary']).sum()),
+                             'M_vgsr': mu, 'S_vgsr': sig, 'S_true': np.std(s['v_com'])})
+    t_via = Table(rows=via_rows)
+    t_via.meta['SURVEY'] = 'via'
+    t_via.meta['DTMEANYR'] = dt_mean_yr
+    t_via.meta['DTSDYR'] = dt_sd_yr
+    t_via.meta['NDRAW'] = n_draws
+    t_via.meta['SEED'] = via_seed
+    t_via.meta['COMMENTS'] = ['gmm.py via binaries sample, every star with two epochs on mock Keplerian RV curves',
+                              'RV variables (paf.get_detections, p < 0.1) removed, one gaussian on the two-epoch means']
+    t_via.write(via_file, overwrite=True)
+    print("wrote", via_file)
+elif not os.path.exists(via_file):
+    raise FileNotFoundError("%s not found: set rerun_via = True" % via_file)
+
+t_via = Table.read(via_file, format='fits')
 
 # %%
 #=====================================================================#
@@ -75,11 +248,9 @@ assert np.all(n_per_draw == n_per_draw[0]), "draws have different numbers of sam
 nib_ours_bins = [summary(samp[k]) for k in phi1_keys]
 nib_ours_sb = summary(samp['sigma_binary'])
 
-# rejecting variables (Via, f_repeat = 1) and the truth
-t_flag = Table.read(flag_file, format='fits')
-assert t_flag.meta['SURVEY'] == 'via' and t_flag.meta['SBMODE'] == 'flag' and np.isclose(t_flag.meta['FREPEAT'], 1.0)
-t_flag = t_flag[np.isclose(t_flag['Rvir0'], sum_rvir)]
-assert len(t_flag) > 0, "no rvir0 = %g rows in %s" % (sum_rvir, flag_file)
+# rejecting variables (Via, every star 2 epochs) and the truth: R2's table
+t_flag = t_via[np.isclose(t_via['Rvir0'], sum_rvir)]
+assert len(t_flag) > 0, "no rvir0 = %g rows in %s" % (sum_rvir, via_file)
 flag_ours = summary(t_flag['S_vgsr'])
 truth_ours = t_flag['S_true'][0]
 
@@ -101,10 +272,8 @@ for lab, k, v in zip(phi1_bins, phi1_keys, nib_ours_bins):
           % (k[-1], lab.strip('$'), *v, np.round([np.median(samp[k][samp['draw'] == d]) for d in draws], 2)))
 print("  sigma_binary           %.2f -%.2f +%.2f   (per-draw medians %s)"
       % (*nib_ours_sb, np.round([np.median(samp['sigma_binary'][samp['draw'] == d]) for d in draws], 2)))
-print("rejecting variables (Via, f_repeat = 1): %.3f -%.3f +%.3f km/s over %i noise draws; scan's own draw %.3f;"
-      " %i stars, %i-%i kept"
-      % (*flag_ours, len(t_flag), t_flag['S_vgsr_scan'][0], t_flag['N_obs'][0], t_flag['N_fit'].min(),
-         t_flag['N_fit'].max()))
+print("rejecting variables (Via, every star 2 epochs): %.3f -%.3f +%.3f km/s over %i draws; %i stars, %i-%i kept"
+      % (*flag_ours, len(t_flag), t_flag['N_obs'][0], t_flag['N_fit'].min(), t_flag['N_fit'].max()))
 print("truth (noiseless CoM std, Via sample of %i): %.3f km/s" % (t_flag['N_obs'][0], truth_ours))
 
 # %%
